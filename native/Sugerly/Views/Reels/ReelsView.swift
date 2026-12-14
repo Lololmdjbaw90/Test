@@ -308,6 +308,7 @@ struct ReelsView: View {
                                     }
                                     ReelPage(reel: reel, active: visible && activeId == reel.id, near: abs(i - activeIndex) <= 1, path: $path,
                                              insets: pageInsets, loadContent: initialReels == nil,
+                                             bottomRoom: safe.bottom,
                                              onNext: { advance(from: reel.id) }, onHide: { hide($0) })
                                         .frame(width: card, height: room)
                                         .clipShape(RoundedRectangle(cornerRadius: wide ? 28 : 0, style: .continuous))
@@ -1303,7 +1304,7 @@ struct SingleReelView: View {
                         .blur(radius: 40)
                         .overlay(ReelTone.night.opacity(0.5))
                 }
-                ReelPage(reel: reel, active: true, path: $path, showBack: false, insets: wide ? EdgeInsets() : safe, loadContent: loadContent)
+                ReelPage(reel: reel, active: true, path: $path, showBack: false, insets: wide ? EdgeInsets() : safe, loadContent: loadContent, bottomRoom: safe.bottom)
                     .frame(width: card, height: room)
                     .clipShape(RoundedRectangle(cornerRadius: wide ? 28 : 0, style: .continuous))
                     .offset(y: lift)
