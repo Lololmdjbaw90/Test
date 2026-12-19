@@ -1,0 +1,61 @@
+# One-off: expires the Rust test build (Sugerly version 2.0) in TestFlight
+# so no tester can install it. Same secrets as ios-appstore.yml.
+name: Expire Rust TestFlight build
+
+on:
+  push:
+    branches:
+      - "claude/**"
+    paths:
+      - ".github/workflows/expire-rust-testflight.yml"
+
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+    steps:
+      - name: Expire version 2.0 builds of com.mimilocks.app
+        run: |
+          node - <<'JS'
+          const crypto = require("crypto");
+          const key = process.env.KEY;
+          const b64 = (o) => Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
+          const auth = () => {
+            const now = Math.floor(Date.now() / 1000);
+            const head = b64({ alg: "ES256", kid: process.env.KEY_ID, typ: "JWT" });
+            const body = b64({ iss: process.env.ISSUER_ID, iat: now, exp: now + 600, aud: "appstoreconnect-v1" });
+            const sig = crypto.sign("sha256", Buffer.from(head + "." + body), { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+            return { Authorization: "Bearer " + head + "." + body + "." + sig, "Content-Type": "application/json" };
+          };
+          const api = async (path, opts = {}) => {
+            const res = await fetch("https://api.appstoreconnect.apple.com" + path, { ...opts, headers: auth() });
+            const json = await res.json().catch(() => ({}));
+            return { ok: res.ok, status: res.status, json };
+          };
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          (async () => {
+            const apps = await api("/v1/apps?filter[bundleId]=com.mimilocks.app");
+            const app = (apps.json.data || []).find((a) => a.attributes.bundleId === "com.mimilocks.app");
+            if (!app) { console.log("App not found", apps.status, JSON.stringify(apps.json).slice(0, 300)); process.exit(1); }
+            // The build can still be processing: keep trying for up to 40 min.
+            for (let i = 0; i < 40; i++) {
+              const builds = await api(`/v1/builds?filter[app]=${app.id}&filter[preReleaseVersion.version]=2.0&limit=50`);
+              const list = builds.json.data || [];
+              console.log(`Found ${list.length} build(s) of 2.0:`, list.map((b) => `${b.attributes.version} ${b.attributes.processingState} expired=${b.attributes.expired}`).join(", "));
+              let left = 0;
+              for (const b of list) {
+                if (b.attributes.expired) continue;
+                const r = await api(`/v1/builds/${b.id}`, { method: "PATCH", body: JSON.stringify({ data: { type: "builds", id: b.id, attributes: { expired: true } } }) });
+                console.log("Expire", b.attributes.version, r.status, r.ok ? "ok" : JSON.stringify(r.json.errors || r.json).slice(0, 300));
+                if (!r.ok) left++;
+              }
+              if (list.length > 0 && left === 0) { console.log("Done: no 2.0 build can be installed."); return; }
+              await sleep(60000);
+            }
+            process.exit(1);
+          })();
+          JS
