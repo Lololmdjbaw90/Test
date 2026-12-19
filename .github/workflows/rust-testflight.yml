@@ -1,0 +1,171 @@
+# Builds the Rust version of Sugerly (native/Rust), signs it and uploads it
+# to TestFlight, on a GitHub Mac. Same secrets as "Upload to App Store"
+# (see ios-appstore.yml / APP_STORE.md).
+#
+# bundle_id:
+#   com.mimilocks.app        -> a build of the existing Sugerly app (installs
+#                               over the Swift build on your phone)
+#   com.mimilocks.app.rustdev -> a separate app; create it in App Store
+#                               Connect first (My Apps → + → New App)
+# Nothing is sent for App Store review: it only appears in TestFlight.
+#
+# Runs from Actions → Run workflow once this file is on main, or on a
+# claude/** branch whenever native/Rust/testflight.env changes (that file
+# holds VERSION= and BUNDLE_ID=).
+name: Rust app to TestFlight
+
+on:
+  push:
+    branches:
+      - "claude/**"
+    paths:
+      - "native/Rust/testflight.env"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version shown in TestFlight (must be above 1.0.1 for com.mimilocks.app)"
+        required: true
+        default: "2.0"
+      bundle_id:
+        description: "Bundle ID"
+        required: true
+        default: "com.mimilocks.app"
+
+jobs:
+  upload:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+      VERSION: ${{ inputs.version }}
+      BUNDLE_ID: ${{ inputs.bundle_id }}
+    steps:
+      - name: Check the secrets
+        run: |
+          missing=""
+          [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
+          [ -n "$KEY_ID" ] || missing="$missing APP_STORE_CONNECT_KEY_ID"
+          [ -n "$ISSUER_ID" ] || missing="$missing APP_STORE_CONNECT_ISSUER_ID"
+          [ -n "$KEY" ] || missing="$missing APP_STORE_CONNECT_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing — see APP_STORE.md"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+
+      - name: Version and bundle ID
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            grep -E '^(VERSION|BUNDLE_ID)=[A-Za-z0-9.]+$' native/Rust/testflight.env >> "$GITHUB_ENV"
+          fi
+
+      - name: Use the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - name: Rust targets and tests
+        working-directory: native/Rust
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo test --locked
+
+      - name: Make the Xcode project
+        working-directory: native/Rust
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: App Store Connect API key
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
+          echo "KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" >> "$GITHUB_ENV"
+          # Build numbers only go up: use the time, so it never clashes with
+          # the Swift app's uploads.
+          echo "BUILD=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_ENV"
+
+      # Same clean-up as ios-appstore.yml: each fresh Mac makes a new
+      # development certificate and Apple allows only a few.
+      - name: Clear old development certificates
+        run: |
+          node - <<'JS'
+          const fs = require("fs"), crypto = require("crypto");
+          const key = fs.readFileSync(process.env.KEY_PATH, "utf8");
+          const b64 = (o) => Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
+          const now = Math.floor(Date.now() / 1000);
+          const head = b64({ alg: "ES256", kid: process.env.KEY_ID, typ: "JWT" });
+          const body = b64({ iss: process.env.ISSUER_ID, iat: now, exp: now + 600, aud: "appstoreconnect-v1" });
+          const sig = crypto.sign("sha256", Buffer.from(head + "." + body), { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+          const auth = { Authorization: "Bearer " + head + "." + body + "." + sig };
+          (async () => {
+            const res = await fetch("https://api.appstoreconnect.apple.com/v1/certificates?limit=200&filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT", { headers: auth });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) { console.log("Couldn't list certificates:", res.status, JSON.stringify(json.errors || json).slice(0, 300)); return; }
+            for (const c of json.data || []) {
+              const del = await fetch("https://api.appstoreconnect.apple.com/v1/certificates/" + c.id, { method: "DELETE", headers: auth });
+              console.log("Removed old development certificate", c.attributes?.name || c.id, del.status);
+            }
+          })();
+          JS
+
+      - name: Archive (signed)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project native/Rust/SugerlyRust.xcodeproj \
+            -scheme SugerlyRust \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/SugerlyRust.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            ARCHS=arm64 \
+            archive 2>&1 | tee archive.log | grep -E "error|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log
+
+      - name: Show build errors
+        if: failure()
+        run: grep -E "error|Undefined|ld:" archive.log | head -80 || true
+
+      - name: Upload to TestFlight
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/SugerlyRust.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
+          echo "Uploaded $BUNDLE_ID version $VERSION (build $BUILD). It shows up in TestFlight in ~10–30 minutes." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
