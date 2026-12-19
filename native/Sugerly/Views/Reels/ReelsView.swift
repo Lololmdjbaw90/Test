@@ -156,7 +156,7 @@ final class ReelVideo {
                     guard let self, let item = self.player.currentItem else { return }
                     let total = item.duration.seconds
                     if total.isFinite, total > 0 {
-                        self.duration = total
+                        if self.duration != total { self.duration = total }
                         if self.progress > 0.8 && time.seconds / total < 0.2 { self.completedLoops += 1 }
                         self.progress = min(1, max(0, time.seconds / total))
                     }
@@ -322,9 +322,11 @@ struct ReelsView: View {
                         }
                         .scrollTargetLayout()
                         .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.frame(in: .named("reels")).minY
+                            // Only the pull past the top; ordinary swiping
+                            // stays 0, so it doesn't run on every frame.
+                            max(0, proxy.frame(in: .named("reels")).minY)
                         } action: { y in
-                            pullChanged(max(0, y))
+                            pullChanged(y)
                         }
                     }
                     .coordinateSpace(.named("reels"))
@@ -675,7 +677,6 @@ struct ReelPage: View {
     @State private var captionOpen = false
     @State private var justFollowed = false
     @State private var scrubbing = false
-    @State private var lastProgress: Double = 0
     @State private var coverSize: CGSize?
     @State private var soft: UIImage?
     @AppStorage("sugerly.reels.muted") private var muted = false
@@ -759,10 +760,11 @@ struct ReelPage: View {
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: sharing) { _, now in now }
         .animation(.easeInOut(duration: 0.25), value: clearMode)
-        .onChange(of: video?.progress ?? 0) { _, now in
-            // Finished a loop: auto-scroll to the next reel.
-            if autoScroll && active && !scrubbing && lastProgress > 0.9 && now < 0.1 { onNext() }
-            lastProgress = now
+        // Finished a loop: auto-scroll to the next reel. (Watches the loop
+        // count, not the progress, so the whole page isn't rebuilt ten
+        // times a second while a video plays.)
+        .onChange(of: video?.completedLoops ?? 0) { old, now in
+            if autoScroll && active && !scrubbing && now > old { onNext() }
         }
         .onChange(of: playSpeed) { _, _ in applySpeed() }
         .sheet(isPresented: $sharing) {
