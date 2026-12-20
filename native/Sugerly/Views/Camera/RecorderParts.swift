@@ -128,6 +128,20 @@ struct ToneTray: View {
 
 // MARK: - Buttons
 
+// Keep display refreshes local to the moving marks. The camera supplies
+// the same speed-adjusted clock to the ring and the strip.
+struct ClipProgress<Content: View>: View {
+    let camera: CameraEngine
+    let content: (Double) -> Content
+
+    var body: some View {
+        TimelineView(.animation(paused: !camera.live)) { _ in
+            content(camera.displayedClipDuration)
+                .transaction { $0.animation = nil }
+        }
+    }
+}
+
 // The big button. Filming, it grows, its middle turns into a rounded square
 // and the ring fills up with the reel's length, with a tick where each clip
 // ends. It answers your finger straight away (the middle squishes).
@@ -136,7 +150,8 @@ struct RecordButton: View {
     let filming: Bool
     let pressed: Bool
     let held: Bool
-    let progress: Double
+    let camera: CameraEngine
+    let limit: Double
     let marks: [Double]
 
     var body: some View {
@@ -144,11 +159,14 @@ struct RecordButton: View {
             Circle().fill(.white.opacity(filming ? 0.18 : 0.1))
             Circle().strokeBorder(.white.opacity(filming ? 0.35 : 0.95), lineWidth: 5)
             if !photo {
-                Circle()
-                    .trim(from: 0, to: min(1, max(0, progress)))
-                    .stroke(Theme.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .padding(2.5)
+                ClipProgress(camera: camera) { seconds in
+                    let progress = (marks.last ?? 0) + seconds / limit
+                    return Circle()
+                        .trim(from: 0, to: min(1, max(0, progress)))
+                        .stroke(Theme.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(2.5)
+                }
                 ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
                     Capsule().fill(.white)
                         .frame(width: 2.5, height: 7)

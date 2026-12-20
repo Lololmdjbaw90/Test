@@ -380,7 +380,25 @@ final class CameraEngine: NSObject {
     private(set) var recording = false
     // Stop was tapped; the camera is finishing the clip's file.
     private(set) var stopping = false
-    private(set) var current: Double = 0
+    // Sample the file for the recording limit, without invalidating the
+    // whole camera view. Only the two progress indicators need frame ticks.
+    @ObservationIgnored private var current = 0.0
+    @ObservationIgnored private var sampleTime = 0.0
+    @ObservationIgnored private var sampleLead = 0.0
+    @ObservationIgnored private var frozenSeconds = 0.0
+
+    private func displaySeconds(at now: TimeInterval) -> Double {
+        // Stop extrapolating if capture stalls or the camera is interrupted.
+        let elapsed = max(0, now - sampleTime)
+        let lead = max(0, sampleLead - elapsed * 0.1)
+        return current + min(0.12, elapsed + lead)
+    }
+
+    var displayedClipDuration: Double {
+        guard recording else { return 0 }
+        let seconds = stopping ? frozenSeconds : displaySeconds(at: CACurrentMediaTime())
+        return seconds / clipSpeed
+    }
     private(set) var filter = ReelFilter.none
     private(set) var photoMode = false
     private(set) var focusLocked = false
@@ -534,6 +552,9 @@ final class CameraEngine: NSObject {
         recording = true
         stopping = false
         current = 0
+        sampleTime = CACurrentMediaTime()
+        sampleLead = 0
+        frozenSeconds = 0
         clipSpeed = speed
         if let soundPlayer {
             soundPlayer.seek(to: CMTime(seconds: filmed, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -550,9 +571,16 @@ final class CameraEngine: NSObject {
         progressTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
-                guard let self, self.recording else { return }
+                guard !Task.isCancelled, let self, self.live else { return }
                 let seconds = self.core.movie.recordedDuration.seconds
-                if seconds.isFinite { self.current = seconds }
+                if seconds.isFinite, seconds > self.current {
+                    let now = CACurrentMediaTime()
+                    // Ease out startup latency without moving the line backwards.
+                    let previous = self.displaySeconds(at: now)
+                    self.sampleLead = max(0, previous - seconds)
+                    self.sampleTime = now
+                    self.current = seconds
+                }
                 if self.total >= self.maxSeconds { self.stopClip() }
             }
         }
@@ -560,6 +588,8 @@ final class CameraEngine: NSObject {
 
     func stopClip() {
         guard recording, !stopping else { return }
+        frozenSeconds = displaySeconds(at: CACurrentMediaTime())
+        progressTask?.cancel()
         stopping = true
         soundPlayer?.pause()
         let core = self.core

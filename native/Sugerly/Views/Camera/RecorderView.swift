@@ -382,10 +382,14 @@ struct RecorderView: View {
     private var topArea: some View {
         VStack(spacing: 10) {
             if mode != .photo && (!camera.clips.isEmpty || camera.recording) {
-                SegmentBar(clips: camera.clips.map(\.effective), current: max(0, camera.total - camera.filmed),
-                           limit: camera.maxSeconds, armed: armedDelete, marker: mode == .long ? 15 : nil)
-                    .padding(.horizontal, 12)
-                    .transition(.opacity)
+                let clips = camera.clips.map(\.effective)
+                let remaining = max(0, camera.maxSeconds - camera.filmed)
+                ClipProgress(camera: camera) { seconds in
+                    SegmentBar(clips: clips, current: min(remaining, seconds),
+                               limit: camera.maxSeconds, armed: armedDelete, marker: mode == .long ? 15 : nil)
+                }
+                .padding(.horizontal, 12)
+                .transition(.opacity)
             }
             HStack(spacing: 10) {
                 RoundIcon(icon: "xmark", label: "Close") { close() }
@@ -642,7 +646,7 @@ struct RecorderView: View {
             marks.append(sum / limit)
         }
         return RecordButton(photo: mode == .photo, filming: filming, pressed: pressStart != nil, held: heldClip,
-                            progress: camera.total / limit, marks: marks)
+                            camera: camera, limit: limit, marks: marks)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($pressing) { _, state, _ in state = true }
