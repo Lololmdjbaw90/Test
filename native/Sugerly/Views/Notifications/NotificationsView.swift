@@ -14,18 +14,16 @@ struct NotificationsPage: View {
     @Environment(AppModel.self) private var model
     @Environment(NotificationsStore.self) private var notes
     @Environment(PostsStore.self) private var posts
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter = "all"
-    @State private var appeared = false
 
     private let filters: [(String, String, String)] = [
         ("all", "All", "sparkles"), ("like", "Likes", "heart.fill"), ("comment", "Comments", "bubble.left.fill"),
         ("follow", "Follows", "person.fill.badge.plus"), ("mention", "Mentions", "at"),
     ]
 
-    private var shown: [AppNotification] {
+    private var visibleItems: [AppNotification] {
         let hidden = Set((model.me?.ignored ?? []) + (model.me?.blocked ?? []))
-        return notes.items.filter { matches($0, filter) && !hidden.contains($0.fromEmail) }
+        return notes.items.filter { !hidden.contains($0.fromEmail) }
     }
 
     private func matches(_ n: AppNotification, _ key: String) -> Bool {
@@ -47,16 +45,22 @@ struct NotificationsPage: View {
     }
 
     // New (not seen yet), then Today / This week / Earlier.
-    private var groups: [(String, [Bundle])] {
+    private func groups(for shown: [AppNotification]) -> [(String, [Bundle])] {
         let now = Date()
+        let calendar = Calendar.current
         var buckets: [String: [AppNotification]] = [:]
         for n in shown {
             let key: String
             if !n.read {
                 key = "New"
+            } else if let date = Dates.parse(n.created) {
+                if calendar.isDate(date, inSameDayAs: now) {
+                    key = "Today"
+                } else {
+                    key = calendar.isDate(date, equalTo: now, toGranularity: .weekOfYear) ? "This week" : "Earlier"
+                }
             } else {
-                let age = now.timeIntervalSince(Dates.parse(n.created) ?? now)
-                key = age < 86_400 ? "Today" : age < 7 * 86_400 ? "This week" : "Earlier"
+                key = "Earlier"
             }
             buckets[key, default: []].append(n)
         }
@@ -77,11 +81,13 @@ struct NotificationsPage: View {
     }
 
     var body: some View {
-        ScrollView {
+        let visible = visibleItems
+        let unread = visible.filter { !$0.read }
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                PageHero(title: "Your updates", subtitle: notes.unread > 0 ? "\(notes.unread) new since you last looked" : "Likes, follows, comments and mentions", icon: "bell.badge.fill", candy: .berry, themed: true)
-                filterChips
-                content
+                PageHero(title: "Your updates", subtitle: !unread.isEmpty ? "\(unread.count) new since you last looked" : "Likes, follows, comments and mentions", icon: "bell.badge.fill", candy: .berry, themed: true)
+                filterChips(unread)
+                content(visible.filter { matches($0, filter) })
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -92,10 +98,9 @@ struct NotificationsPage: View {
         .appearFade()
         .sugarBackground()
         .roundTitle("Notifications")
-        .modifier(TrailingBarItem(item: markAllButton))
+        .modifier(TrailingBarItem(item: markAllButton(unread.count)))
         .refreshable { await notes.refresh(me: model.me?.email ?? "") }
         .motion(Motion.standard, value: filter)
-        .onAppear { appeared = true }
         .onDisappear { notes.markAllRead() }
     }
 
@@ -103,15 +108,16 @@ struct NotificationsPage: View {
 
     // "Mark all read", in the top bar while there's something new.
     @ViewBuilder
-    private var markAllButton: some View {
-        if notes.unread > 0 {
+    private func markAllButton(_ count: Int) -> some View {
+        if count > 0 {
             Button { notes.markAllRead() } label: {
                 Label("Read all", systemImage: "checkmark")
                     .font(.jakarta(13, .heavy)).foregroundStyle(Theme.main)
                     .padding(.horizontal, 12).frame(height: 34)
                     .frostedFill(in: Capsule())
                     .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
-                    .contentShape(Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(BouncyStyle(scale: 0.92))
             .accessibilityLabel("Mark all as read")
@@ -120,31 +126,35 @@ struct NotificationsPage: View {
     }
 
     // Filter chips, with how many new ones each has.
-    private var filterChips: some View {
+    private func filterChips(_ unread: [AppNotification]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(filters, id: \.0) { f in
-                    let fresh = notes.items.filter { !$0.read && matches($0, f.0) }.count
-                    Chip(title: f.0 != "all" && fresh > 0 ? "\(f.1) \(fresh)" : f.1, icon: f.2, active: filter == f.0) {
+                    let fresh = unread.filter { matches($0, f.0) }.count
+                    Chip(title: f.0 != "all" && fresh > 0 ? "\(f.1) \(fresh)" : f.1, icon: f.2, active: filter == f.0, tapHeight: 44) {
                         if filter != f.0 { TapSound.play(.select) }
                         filter = f.0
                     }
                 }
             }
             .padding(.horizontal, 2)
-            .padding(.vertical, 6)
+            .padding(.vertical, 2)
         }
         .scrollClipDisabled()
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(_ shown: [AppNotification]) -> some View {
         if shown.isEmpty {
-            EmptyCard(icon: "bell.fill", title: "All quiet here",
-                      text: filter == "all" ? "When someone likes, follows, comments or mentions you, it shows up here." : "Nothing like this yet.",
-                      mood: .sleepy)
+            let category = filters.first { $0.0 == filter }
+            EmptyCard(icon: filter == "all" ? "bell.fill" : (category?.2 ?? "bell.fill"),
+                      title: filter == "all" ? "All quiet here" : "No \(category?.1.lowercased() ?? "updates") here",
+                      text: filter == "all" ? "Likes, follows, comments and mentions will appear here." : "Choose All to see other activity.",
+                      mood: .sleepy,
+                      actionTitle: notes.hasOlder && !notes.items.isEmpty ? "Check older notifications" : nil,
+                      action: { Task { await notes.loadOlder(me: model.me?.email ?? "") } })
         }
-        ForEach(groups, id: \.0) { group in
+        ForEach(groups(for: shown), id: \.0) { group in
             section(group.0, group.1)
         }
         if !shown.isEmpty && notes.hasOlder {
@@ -164,7 +174,7 @@ struct NotificationsPage: View {
     private func section(_ title: String, _ bundles: [Bundle]) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(title, bundles.count)
+            sectionTitle(title, bundles.reduce(0) { $0 + $1.items.count })
             LazyVStack(spacing: 0) {
                 ForEach(Array(bundles.enumerated()), id: \.element.id) { i, b in
                     if i > 0 {
@@ -384,8 +394,9 @@ struct NotificationsPage: View {
             let id = value("post")
             if let post = posts.posts.first(where: { $0.id == id }) { path.append(.post(post)) }
             else if !id.isEmpty { Task { if let doc = try? await FS.get("CommunityPost", id) { path.append(.post(Post(doc))) } } }
-        case "/profile":
-            let email = value("email")
+        case "/profile", "/profile/":
+            let target = value("email").trimmingCharacters(in: .whitespacesAndNewlines)
+            let email = target.isEmpty ? n.fromEmail : target
             if !email.isEmpty { path.append(.person(email)) }
         case "/gallery":
             let id = value("art")

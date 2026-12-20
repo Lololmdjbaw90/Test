@@ -765,6 +765,7 @@ struct Chip: View {
     let title: String
     var icon: String? = nil
     let active: Bool
+    var tapHeight: CGFloat = 36
     var action: () -> Void
 
     var body: some View {
@@ -788,9 +789,11 @@ struct Chip: View {
                 }
             }
             .scaleEffect(active ? 1 : 0.97)
+            .frame(minHeight: tapHeight)
             .contentShape(Capsule())
         }
         .buttonStyle(BouncyStyle(scale: 0.92))
+        .accessibilityAddTraits(active ? .isSelected : [])
         .sensoryFeedback(.selection, trigger: active)
         .motion(Motion.playful, value: active)
     }

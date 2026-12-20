@@ -98,7 +98,7 @@ struct RouteView: View {
         case .topArtists: TopArtistsView(path: $path)
         case .updates: UpdatesView()
         case .server(let server): ServerPage(server: server, path: $path)
-        case .channel(let server, let channel): ChannelChatView(server: server, channel: channel)
+        case .channel(let server, let channel): ChannelChatView(server: server, channel: channel, path: $path)
         case .voice(let server, let channel): VoiceRoomView(server: server, channel: channel)
         case .support: SupportView()
         case .supportTicket(let email): SupportTicketView(email: email)

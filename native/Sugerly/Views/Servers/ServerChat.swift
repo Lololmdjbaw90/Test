@@ -26,7 +26,17 @@ struct ChannelChatView: View {
     @State private var confirmDelete: ChannelMessage?
     @FocusState private var focused: Bool
 
-    init(server: Server, channel: ServerChannel) {
+    @Binding private var path: [Route]
+    @State private var pendingRoute: Route?
+
+    private func openAfterDismissal() {
+        guard let route = pendingRoute else { return }
+        pendingRoute = nil
+        path.append(route)
+    }
+
+    init(server: Server, channel: ServerChannel, path: Binding<[Route]>) {
+        _path = path
         self.server = server
         self.channel = channel
         _store = State(initialValue: ServerStore(server))
@@ -111,12 +121,18 @@ struct ChannelChatView: View {
         .sheet(isPresented: $pinsShown) {
             PinsSheet(messages: messages.filter(\.pinned), store: store).presentationDetents([.medium, .large]).presentationCornerRadius(32)
         }
-        .sheet(isPresented: $membersShown) {
-            MembersSheet(store: store) { _ in membersShown = false }
+        .sheet(isPresented: $membersShown, onDismiss: openAfterDismissal) {
+            MembersSheet(store: store) { route in
+                pendingRoute = route
+                membersShown = false
+            }
                 .presentationDetents([.medium, .large]).presentationCornerRadius(32)
         }
-        .sheet(item: Binding(get: { profile.map { EmailBox(email: $0) } }, set: { profile = $0?.email })) { box in
-            MemberSheet(store: store, email: box.email) { _ in profile = nil }
+        .sheet(item: Binding(get: { profile.map { EmailBox(email: $0) } }, set: { profile = $0?.email }), onDismiss: openAfterDismissal) { box in
+            MemberSheet(store: store, email: box.email) { route in
+                pendingRoute = route
+                profile = nil
+            }
                 .presentationDetents([.medium, .large]).presentationCornerRadius(32)
         }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible, presenting: confirmDelete) { message in

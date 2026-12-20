@@ -8,6 +8,13 @@ struct PersonView: View {
     @Binding var path: [Route]
     @Environment(AppModel.self) private var model
     @State private var loaded: UserProfile?
+    @State private var loadFailed = false
+    @State private var attempt = 0
+
+    init(email: String, path: Binding<[Route]>) {
+        self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        _path = path
+    }
     @State private var reporting: ReportSheet.Target?
     @State private var confirmBlock = false
 
@@ -24,6 +31,13 @@ struct PersonView: View {
                 ProfileContent(person: person, isMe: isMe, path: $path,
                                onReport: { reporting = ReportSheet.Target(id: person.email, type: "user", ownerEmail: person.email, preview: person.displayName, link: "/Profile?email=\(person.email)") },
                                onBlock: { confirmBlock = true }, isBlocked: isBlocked)
+            } else if loadFailed {
+                EmptyCard(icon: "person.crop.circle.badge.questionmark", title: "Profile unavailable",
+                          text: "We couldn’t load this profile. It may no longer be available.",
+                          actionTitle: "Try again", action: { attempt += 1 })
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .sugarBackground()
             } else {
                 SugarLoader(size: 14).frame(maxWidth: .infinity, maxHeight: .infinity).sugarBackground()
             }
@@ -50,10 +64,16 @@ struct PersonView: View {
         } message: {
             Text(isBlocked ? "You'll see their posts and messages again." : "You won't see their posts, comments or messages, and they can't message you. They won't be told.")
         }
-        .task {
-            if person == nil, let docs = try? await FS.query("User", [.equals("email", email.lowercased())], limit: 1), let doc = docs.first {
-                loaded = UserProfile(doc)
+        .task(id: attempt) {
+            guard person == nil else { return }
+            loadFailed = false
+            guard !email.isEmpty,
+                  let docs = try? await FS.query("User", [.equals("email", email)], limit: 1),
+                  let doc = docs.first else {
+                if !Task.isCancelled { loadFailed = true }
+                return
             }
+            if !Task.isCancelled { loaded = UserProfile(doc) }
         }
     }
 
