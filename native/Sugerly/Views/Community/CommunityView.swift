@@ -370,7 +370,7 @@ struct CommunityView: View {
                     .keyframeAnimator(initialValue: CGFloat.zero, trigger: feed) { content, x in
                         content.offset(x: x)
                     } keyframes: { _ in
-                        Move(slide)
+                        LinearKeyframe(slide, duration: 0.001)
                         CubicKeyframe(CGFloat.zero, duration: 0.19)
                     }
                     if store.loadingMore && feed != .saved {
