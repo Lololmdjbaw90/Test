@@ -366,7 +366,7 @@ private struct ShellTabs: View {
         Binding(get: { nav.tab }, set: { next in
             // Leaving a tab closes the pages opened on it (Settings,
             // Notifications…), so coming back shows its first page.
-            nav[next == nav.tab ? next : nav.tab] = []
+            if !nav[nav.tab].isEmpty { nav[nav.tab] = [] }
             TapSound.play(.select)
             nav.tab = next
         })
@@ -544,7 +544,7 @@ struct MainShell: View {
             }
             .fullScreenCover(item: composerShown) { kind in
                 switch kind {
-                case .post: NewPostView { await posts.load() }
+                case .post: NewPostView { await posts.load(afterPublishing: true) }
                 case .artwork: NewArtworkView()
                 case .track: NewTrackView()
                 case .reel: ReelStudioView()

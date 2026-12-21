@@ -269,6 +269,7 @@ enum Presence: String, CaseIterable, Identifiable {
 }
 
 struct Post: Identifiable, Hashable {
+    let createdAt: Date?
     var id: String
     var title: String
     var text: String
@@ -293,6 +294,7 @@ struct Post: Identifiable, Hashable {
         likes = d.strs("likes")
         likeCount = d.optInt("like_count")
         created = d.str("created_date")
+        createdAt = Dates.parse(created)
         let saved = d.strs("tags")
         tags = saved.isEmpty ? Hashtags.tags(title, text) : saved
     }

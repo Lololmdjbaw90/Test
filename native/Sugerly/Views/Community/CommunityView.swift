@@ -17,10 +17,33 @@ final class PostsStore {
     // Pages of posts (newest first); more load as you scroll, so the feed
     // costs the same however many posts exist.
     var hasMore = true
-    private var loadingMore = false
+    private(set) var loadingMore = false
+    private(set) var hasLoaded = false
+    @ObservationIgnored private var currentLoad: Task<Void, Never>?
     static let pageSize = 30
 
-    func load() async {
+    func loadIfNeeded() async {
+        guard posts.isEmpty, !hasLoaded else { return }
+        await load()
+    }
+
+    // Join ongoing reads unless a just-published post needs a newer snapshot.
+    func load(afterPublishing: Bool = false) async {
+        if let pending = currentLoad {
+            await pending.value
+            guard afterPublishing else { return }
+            if let next = currentLoad { await next.value; return }
+        }
+        let task = Task {
+            await refreshPage()
+            currentLoad = nil
+        }
+        currentLoad = task
+        await task.value
+    }
+
+    private func refreshPage() async {
+        error = nil
         loading = true
         defer { loading = false }
         do {
@@ -32,10 +55,12 @@ final class PostsStore {
             let older = posts.filter { !cutoff.isEmpty && $0.created < cutoff }
             if posts.isEmpty { hasMore = docs.count >= Self.pageSize }
             posts = page + older
+            hasLoaded = true
             var latest = latestComment
+            var seen = Set<String>()
             for c in (await comments ?? []) {
                 let post = c.str("post_id")
-                if latest[post] == nil, c.str("parent_id").isEmpty, !c.str("content").isEmpty {
+                if c.str("parent_id").isEmpty, !c.str("content").isEmpty, seen.insert(post).inserted {
                     latest[post] = CommentPreview(id: c.str("id"), email: c.str("user_email").lowercased(), name: c.str("user_display_name"), text: c.str("content"))
                 }
             }
@@ -65,13 +90,14 @@ final class PostsStore {
     private func countComments(_ page: [Post]) async {
         let ids = page.map(\.id)
         let results = await withTaskGroup(of: (String, Int)?.self) { group -> [(String, Int)] in
-            for id in ids {
+            var out: [(String, Int)] = []
+            for (index, id) in ids.enumerated() {
+                if index >= 5, let result = await group.next(), let item = result { out.append(item) }
                 group.addTask {
                     guard let n = try? await FS.count("CommunityComment", [.equals("post_id", id)]) else { return nil }
                     return (id, n)
                 }
             }
-            var out: [(String, Int)] = []
             for await item in group { if let item { out.append(item) } }
             return out
         }
@@ -163,11 +189,13 @@ struct CommunityView: View {
     @State private var dismissed = Set<String>()
     @State private var searching = false
     @State private var searchText = ""
-    @State private var appeared = false
     // How much you like each #tag (learned from reels, posts and drawings).
     @State private var taste: [String: Double] = [:]
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Namespace private var feedPill
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var expanded = false
+    @State private var slide: CGFloat = 0
 
     private var visible: [Post] {
         guard let me = model.me else { return [] }
@@ -177,7 +205,14 @@ struct CommunityView: View {
         let following = Set(me.following)
         switch feed {
         case .forYou:
-            return all.sorted { score($0, following) > score($1, following) }
+            let now = Date()
+            let ranked = all.enumerated().map { index, post in
+                (index: index, post: post, score: score(post, following, now: now))
+            }
+            return ranked.sorted {
+                if $0.score == $1.score { return $0.index < $1.index }
+                return $0.score > $1.score
+            }.map(\.post)
         case .following:
             return all.filter { following.contains($0.authorEmail) || $0.authorEmail == me.email }
         case .latest:
@@ -195,8 +230,8 @@ struct CommunityView: View {
 
     // Recent, liked, from people you follow and about #tags you like
     // floats up.
-    private func score(_ p: Post, _ following: Set<String>) -> Double {
-        let hours = max(0, Date().timeIntervalSince(Dates.parse(p.created) ?? Date()) / 3600)
+    private func score(_ p: Post, _ following: Set<String>, now: Date) -> Double {
+        let hours = max(0, now.timeIntervalSince(p.createdAt ?? now) / 3600)
         let engagement = Double(p.likeTotal) + Double(store.commentCounts[p.id] ?? 0) * 2 + 1
         let boost = following.contains(p.authorEmail) ? 1.6 : 1
         // Your taste: up to about twice as likely for tags you love, and less
@@ -222,6 +257,7 @@ struct CommunityView: View {
         for p in store.posts where p.created > threeDays && p.authorEmail != model.me?.email && !seen.contains(p.authorEmail) {
             seen.insert(p.authorEmail)
             out.append(p.authorEmail)
+            if out.count == 14 { break }
         }
         return Array(out.prefix(14))
     }
@@ -235,7 +271,7 @@ struct CommunityView: View {
             .sorted { $0.value > $1.value }.prefix(8).map { ($0.key, $0.value) }
     }
 
-    private var creatorsRow: some View {
+    private func creatorsRow(_ topCreators: [(String, Int)]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(icon: "crown.fill", title: "Top creators") { path.append(.topArtists) }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -274,25 +310,34 @@ struct CommunityView: View {
     private var suggestions: [UserProfile] {
         guard let me = model.me else { return [] }
         let following = Set(me.following)
-        let blocked = Set(me.blocked)
-        return model.people.values
-            .filter { $0.email != me.email && !following.contains($0.email) && !blocked.contains($0.email) && !dismissed.contains($0.email) }
-            .sorted { $0.isOnline && !$1.isOnline }
-            .prefix(8).map { $0 }
+        let excluded = Set(me.blocked + me.ignored).union(dismissed).union(following)
+        var online: [UserProfile] = [], offline: [UserProfile] = []
+        for person in model.people.values where person.email != me.email && !excluded.contains(person.email) {
+            if person.isOnline {
+                online.append(person)
+                if online.count == 8 { break }
+            } else if offline.count < 8 { offline.append(person) }
+        }
+        return Array((online + offline).prefix(8))
     }
 
     var body: some View {
+        let visible = self.visible
+        let storyPeople = self.storyPeople
+        let trending = self.trending
+        let topCreators = expanded ? self.topCreators : []
+        let suggestions = feed == .forYou && !visible.isEmpty ? self.suggestions : []
+        let waiting = store.posts.isEmpty && !store.hasLoaded && store.error == nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
                 PageTitle(title: "Community", subtitle: "Little updates. Long conversations.", icon: "person.2.fill", candy: .berry,
                           search: $searchText, prompt: "Search people, posts and tags") { searching = true }
-                if !storyPeople.isEmpty { stories.stagger(appeared, 1) }
-                DisclosureGroup {
+                if !storyPeople.isEmpty { stories(storyPeople) }
+                DisclosureGroup(isExpanded: $expanded) {
                 WeeklyChallengeCard(posts: store.posts, active: tag != nil && tag == DailyContent.challenge?.tag, compose: compose) { t in
                     withAnimation(Motion.pick(.snappy(duration: 0.3))) { tag = tag == t ? nil : t }
                 }
-                .stagger(appeared, 2)
-                if !topCreators.isEmpty { creatorsRow.stagger(appeared, 3) }
+                if !topCreators.isEmpty { creatorsRow(topCreators) }
                 } label: {
                     Label("Challenges & top creators", systemImage: "sparkles")
                         .font(.jakarta(13, .bold)).foregroundStyle(Theme.main)
@@ -303,29 +348,36 @@ struct CommunityView: View {
                 .background(Theme.soft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 Section {
-                    if !trending.isEmpty || tag != nil { trendingRow }
+                    if !trending.isEmpty || tag != nil { trendingRow(trending) }
 
-                    if store.loading && store.posts.isEmpty {
+                    if let error = store.error, store.posts.isEmpty {
+                        EmptyCard(icon: "wifi.exclamationmark", title: "Couldn't load Community",
+                                  text: error, actionTitle: "Try again", action: { Task { await store.load() } }, compact: true)
+                    } else if waiting {
+                        ProgressView("Loading Community…").tint(Theme.main).frame(maxWidth: .infinity)
                         ForEach(0..<3, id: \.self) { i in SkeletonCard(media: i != 1) }
                     }
 
                     // A pin board: a "start a thread" box on top, then every
                     // post as a card in interlocking columns (pictures at
                     // their own shape, words as colourful quote cards).
-                    // Switching feeds swaps the whole board with a soft
-                    // crossfade (posts don't fly around).
-                    VStack(spacing: 10) {
-                        startThread
-                        if feed == .forYou && !suggestions.isEmpty && !visible.isEmpty { suggested }
-                        PinGrid(posts: visible, path: $path, reporting: $reporting, columns: sizeClass == .regular ? 3 : 2) {
-                            Task { await store.loadMore() }
-                        }
+                    startThread
+                    if !suggestions.isEmpty { suggested(suggestions) }
+                    PinGrid(posts: visible, path: $path, reporting: $reporting, columns: sizeClass == .regular ? 3 : 2) {
+                        if feed != .saved && store.hasMore && !store.loadingMore { Task { await store.loadMore() } }
                     }
-                    .id(feed.rawValue + (tag ?? ""))
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity.animation(Motion.exit)))
+                    .simultaneousGesture(feedSwipe)
+                    .keyframeAnimator(initialValue: CGFloat.zero, trigger: feed) { content, x in
+                        content.offset(x: x)
+                    } keyframes: { _ in
+                        Move(slide)
+                        CubicKeyframe(CGFloat.zero, duration: 0.19)
+                    }
+                    if store.loadingMore && feed != .saved {
+                        ProgressView().tint(Theme.main).frame(maxWidth: .infinity).accessibilityLabel("Loading more posts")
+                    }
 
-                    // Nothing in this feed: say so under the "start a thread" box.
-                    if visible.isEmpty && !(store.loading && store.posts.isEmpty) {
+                    if visible.isEmpty && !waiting && store.error == nil {
                         EmptyCard(icon: feed == .saved ? "bookmark.fill" : "photo.on.rectangle.angled",
                                   title: feed == .saved ? "No saved posts" : feed == .following ? "It's quiet over here" : "Nothing here yet",
                                   text: feed == .saved ? "Tap the bookmark on a post and it'll wait for you here." : feed == .following ? "The people you follow haven't posted yet. Follow a few more artists?" : "No posts yet. Yours could be the first!",
@@ -333,7 +385,7 @@ struct CommunityView: View {
                             .transition(.opacity)
                     }
                 } header: {
-                    feedBar
+                    feedBar.simultaneousGesture(feedSwipe)
                 }
 
             }
@@ -342,7 +394,6 @@ struct CommunityView: View {
             .padding(.bottom, 30)
             .sideRails(680)
         }
-        .appearFade()
         .sugarBackground()
         .quietTitle("Community")
         .rootBar()
@@ -351,7 +402,7 @@ struct CommunityView: View {
         .sheet(isPresented: $searching) {
             SearchView(go: { route in path.append(route) }, initial: searchText).presentationCornerRadius(34)
         }
-        .task { if store.posts.isEmpty { await store.load() } }
+        .task { await store.loadIfNeeded() }
         .task {
             await TagTrends.shared.refresh()
             taste = await ReelBrain.shared.tagWeights()
@@ -362,10 +413,11 @@ struct CommunityView: View {
             let have = Set(store.posts.map(\.id))
             let missing = ids.filter { !have.contains($0) }
             guard !missing.isEmpty, let docs = try? await FS.getMany("CommunityPost", Array(missing.suffix(100))) else { return }
-            let fresh = docs.values.map { Post($0) }.filter { p in !store.posts.contains { $0.id == p.id } }
+            guard !Task.isCancelled else { return }
+            let known = Set(store.posts.map(\.id))
+            let fresh = docs.values.map { Post($0) }.filter { !known.contains($0.id) }
             withMotion(Motion.standard) { store.posts.append(contentsOf: fresh) }
         }
-        .onAppear { appeared = true }
     }
 
     // "Start a thread…" at the top of the feed, like a social app.
@@ -395,13 +447,32 @@ struct CommunityView: View {
     // own colour). The pill glides over to the one you tap. The bar is a
     // frosted capsule that floats over the posts when it sticks to the top
     // (no box behind it).
+    private func selectFeed(_ target: Feed) {
+        let feeds = Feed.allCases
+        guard let old = feeds.firstIndex(of: feed), let next = feeds.firstIndex(of: target), old != next else { return }
+        let sign: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+        slide = Motion.reduced ? 0 : (next > old ? 18 : -18) * sign
+        feed = target
+    }
+
+    private var feedSwipe: some Gesture {
+        DragGesture(minimumDistance: 24).onEnded { value in
+            let dx = value.translation.width
+            let feeds = Feed.allCases
+            guard value.startLocation.x > 24, abs(dx) > 1.7 * abs(value.translation.height),
+                  abs(dx) >= 55 || abs(value.predictedEndTranslation.width) >= 110,
+                  let index = feeds.firstIndex(of: feed) else { return }
+            let step = (dx < 0 ? 1 : -1) * (layoutDirection == .rightToLeft ? -1 : 1)
+            if feeds.indices.contains(index + step) { selectFeed(feeds[index + step]) }
+        }
+    }
+
     private var feedBar: some View {
         HStack(spacing: 4) {
             ForEach(Feed.allCases, id: \.self) { f in
                 let on = feed == f
                 Button {
-                    guard feed != f else { return }
-                    withAnimation(Motion.pick(.spring(response: 0.4, dampingFraction: 0.82))) { feed = f }
+                    selectFeed(f)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: f.icon)
@@ -441,11 +512,12 @@ struct CommunityView: View {
                 .budgetShadow(color: Theme.main.opacity(0.16), radius: 12, y: 5)
         }
         .overlay(Capsule().strokeBorder(LinearGradient(colors: [Palette.rim(0.95), Palette.border], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false))
+        .animation(Motion.pick(.snappy(duration: 0.22)), value: feed)
         .sensoryFeedback(.selection, trigger: feed)
         .padding(.vertical, 8)
     }
 
-    private var trendingRow: some View {
+    private func trendingRow(_ trending: [String]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 CandyTile(icon: "number", candy: .berry, size: 34)
@@ -494,7 +566,7 @@ struct CommunityView: View {
     }
 
     // Who's been posting lately, as round stories; you first, with a +.
-    private var stories: some View {
+    private func stories(_ storyPeople: [String]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
                 Button(action: compose) {
@@ -511,7 +583,7 @@ struct CommunityView: View {
                     }
                 }
                 .buttonStyle(BouncyStyle()).accessibilityLabel("Share a post")
-                ForEach(Array(storyPeople.enumerated()), id: \.element) { i, email in
+                ForEach(storyPeople, id: \.self) { email in
                     let person = model.person(email)
                     Button { path.append(.person(email)) } label: {
                         VStack(spacing: 6) {
@@ -527,9 +599,6 @@ struct CommunityView: View {
                         }
                     }
                     .buttonStyle(BouncyStyle())
-                    .scaleEffect(appeared || Motion.reduced ? 1 : 0.88)
-                    .opacity(appeared ? 1 : 0)
-                    .animation(Motion.staggered(Motion.enter, i).delay(0.1), value: appeared)
                 }
             }
             .padding(.horizontal, 4)
@@ -537,7 +606,7 @@ struct CommunityView: View {
         }
     }
 
-    private var suggested: some View {
+    private func suggested(_ suggestions: [UserProfile]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(icon: "person.crop.circle.badge.plus", title: "Suggested for you") { path.append(.people) }
             ScrollView(.horizontal, showsIndicators: false) {

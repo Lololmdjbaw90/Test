@@ -1,6 +1,32 @@
 import XCTest
 
 final class CommissionEditingTests: XCTestCase {
+    func testCommunityFeedSwipesStopAtBothEnds() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--polish-ui-test", "--design-preview", "--preview-community"]
+        app.launch()
+        let first = app.buttons["For you"].firstMatch
+        let next = app.buttons["Following"].firstMatch
+        let last = app.buttons["Saved"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        func swipe(from: XCUIElement, to: XCUIElement) {
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            from.coordinate(withNormalizedOffset: center).press(forDuration: 0.06, thenDragTo: to.coordinate(withNormalizedOffset: center))
+        }
+        XCTAssertTrue(first.isSelected)
+        swipe(from: first, to: last)
+        XCTAssertTrue(first.isSelected)
+        swipe(from: last, to: first)
+        XCTAssertTrue(next.isSelected)
+        swipe(from: first, to: last)
+        XCTAssertTrue(first.isSelected)
+        last.tap()
+        XCTAssertTrue(last.isSelected)
+        swipe(from: last, to: first)
+        XCTAssertTrue(last.isSelected)
+    }
+
     func testEnthusiasticCommentAndBannerAboveSheet() {
         let app = XCUIApplication()
         app.launchArguments = ["--polish-ui-test", "--design-preview", "--preview-toast"]

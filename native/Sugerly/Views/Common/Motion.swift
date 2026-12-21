@@ -148,21 +148,11 @@ extension View {
 private struct TabPageEntrance: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var entered = true
-
     func body(content: Content) -> some View {
+        let animate = !reduceMotion && !RenderingBudget.shared.limited
         content
-            .opacity(entered ? 1 : 0.8)
-            .offset(y: entered || reduceMotion ? 0 : 14)
-            .task(id: active) {
-                guard active else { return }
-                guard !RenderingBudget.shared.limited else { entered = true; return }
-                var reset = Transaction(animation: nil)
-                reset.disablesAnimations = true
-                withTransaction(reset) { entered = false }
-                try? await Task.sleep(for: .milliseconds(16))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.24)) { entered = true }
-            }
+            .opacity(active || !animate ? 1 : 0.93)
+            .offset(y: active || !animate ? 0 : 7)
+            .animation(active && animate ? .easeOut(duration: 0.17) : nil, value: active)
     }
 }

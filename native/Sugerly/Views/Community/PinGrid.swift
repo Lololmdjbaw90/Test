@@ -37,7 +37,7 @@ struct PinGrid: View {
             ForEach(Array(split.enumerated()), id: \.offset) { _, column in
                 LazyVStack(spacing: 10) {
                     ForEach(column) { placed in
-                        PinCard(post: placed.post, path: $path, reporting: $reporting, index: placed.index)
+                        PinCard(post: placed.post, path: $path, reporting: $reporting)
                             .onAppear { if placed.index >= posts.count - 6 { onNearEnd() } }
                     }
                 }
@@ -51,13 +51,11 @@ struct PinCard: View {
     let post: Post
     @Binding var path: [Route]
     @Binding var reporting: ReportSheet.Target?
-    var index = 0
     @Environment(AppModel.self) private var model
     @Environment(PostsStore.self) private var store
     @State private var heart = false
     @State private var confirmDelete = false
     @State private var sendSheet = false
-    @State private var shown = false
 
     private var me: String { model.me?.email ?? "" }
     private var liked: Bool { LikeBook.shared.isLiked(post, me: me) }
@@ -104,12 +102,6 @@ struct PinCard: View {
                     .onTapGesture { open() }
             }
             footer.padding(.horizontal, 4)
-        }
-        .scaleEffect(shown || Motion.reduced ? 1 : 0.92)
-        .opacity(shown || Motion.reduced ? 1 : 0)
-        .onAppear {
-            guard !shown else { return }
-            withAnimation(Motion.reduced ? nil : Motion.playful.delay(Double(index % 6) * 0.04)) { shown = true }
         }
         .contextMenu { menu }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {

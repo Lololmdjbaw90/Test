@@ -324,7 +324,7 @@ struct HomeView: View {
         async let music = try? FS.query("MusicReview", orderBy: "created_date", limit: 8)
         async let serverDocs = try? FS.query("Community", [.contains("member_emails", model.me?.email ?? "")], limit: 12)
         async let reelDocs = try? FS.query("Reel", orderBy: "created_date", limit: 30)
-        if posts.posts.isEmpty { await posts.load() }
+        await posts.loadIfNeeded()
         let nextArt = await art
         let nextTracks = await music
         let nextServers = await serverDocs
