@@ -30,6 +30,7 @@ const Friends = lazy(() => import("./pages/Friends"));
 const Reels = lazy(() => import("./pages/Reels"));
 const Updates = lazy(() => import("./pages/Updates"));
 const Legal = lazy(() => import("./pages/Legal"));
+const NSFW = lazy(() => import("./pages/NSFW"));
 const Commissions = lazy(() => import("./pages/Commissions"));
 const TopArtists = lazy(() => import("./pages/TopArtists"));
 const DirectMessages = lazy(() => import("./pages/DirectMessages"));
@@ -109,6 +110,7 @@ const AppRoutes = () => {
           <Route path="/Friends" element={<Suspense fallback={<CenterSpinner />}><Friends /></Suspense>} />
           <Route path="/Reels" element={<Suspense fallback={<CenterSpinner />}><Reels /></Suspense>} />
           <Route path="/Updates" element={<Suspense fallback={<CenterSpinner />}><Updates /></Suspense>} />
+          <Route path="/NSFW" element={<Suspense fallback={<CenterSpinner />}><NSFW /></Suspense>} />
           <Route path="/Commissions" element={<Suspense fallback={<CenterSpinner />}><Commissions /></Suspense>} />
           <Route path="/TopArtists" element={<Suspense fallback={<CenterSpinner />}><TopArtists /></Suspense>} />
           <Route path="/DirectMessages" element={<Suspense fallback={<CenterSpinner />}><DirectMessages /></Suspense>} />

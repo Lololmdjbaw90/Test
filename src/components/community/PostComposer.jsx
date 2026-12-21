@@ -1,3 +1,5 @@
+import { forStorage } from "@/lib/contentRating";
+import { ContentRating } from "@/components/common/ContentRating";
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ImagePlus, Loader2, Send, X } from "lucide-react";
@@ -18,6 +20,7 @@ export default function PostComposer({ autoOpen = false }) {
   const { user, updateMe } = useAuth();
   const ref = useRef(null);
   const [open, setOpen] = useState(autoOpen);
+  const [nsfw, setNSFW] = useState(null);
   const [img, setImg] = useState(null);
   const [preview, setPreview] = useState(null);
   const [title, setTitle] = useState("");
@@ -29,10 +32,10 @@ export default function PostComposer({ autoOpen = false }) {
     if (autoOpen) { setOpen(true); setTimeout(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 200); }
   }, [autoOpen]);
 
-  const reset = () => { setImg(null); setPreview(null); setTitle(""); setDesc(""); setFilter("none"); setOpen(false); };
+  const reset = () => { setNSFW(null); setImg(null); setPreview(null); setTitle(""); setDesc(""); setFilter("none"); setOpen(false); };
   const submit = async (e) => {
     e.preventDefault();
-    if (!img && !desc.trim()) return;
+    if (nsfw === null || (!img && !desc.trim())) return;
     setSubmitting(true);
     try {
       const mod = await checkText(`${title} ${desc}`, { user, where: "community post" });
@@ -40,9 +43,9 @@ export default function PostComposer({ autoOpen = false }) {
       // The chosen filter is drawn into the photo before it's uploaded.
       const file = img && filter !== "none" && img.type !== "image/gif" ? await bakePhoto(img, { filter, max: 2048 }) : img;
       const image_url = file ? (await base44.integrations.Core.UploadFile({ file })).file_url : "";
-      await base44.entities.CommunityPost.create({ title: title.trim(), description: desc.trim(), image_url, user_email: user.email, user_display_name: displayName(user), user_profile_picture: user.profile_picture || "", likes: [] });
+      await base44.entities.CommunityPost.create(forStorage({ nsfw, title: title.trim(), description: desc.trim(), image_url, user_email: user.email, user_display_name: displayName(user), user_profile_picture: user.profile_picture || "", likes: [] }));
       await updateMe({ xp: (user.xp || 0) + 20, coins: (user.coins || 0) + 5 }).catch(() => {});
-      toast.success("Posted!", { description: "+20 XP · +5 coins" });
+      toast.success(nsfw ? "Posted to NSFW" : "Posted!", { description: "+20 XP · +5 coins" });
       reset();
     } catch (err) {
       toast.error(err?.message || "Could not post.");
@@ -78,6 +81,7 @@ export default function PostComposer({ autoOpen = false }) {
                 <DropZone preview={null} onFile={(f) => { setImg(f); setPreview(URL.createObjectURL(f)); setFilter("none"); }} onClear={() => { setImg(null); setPreview(null); }} height={150} label="Add an image (optional)" hint="Drag & drop or click" />
               )}
               <input className="input" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
+              <ContentRating value={nsfw} onChange={setNSFW} disabled={submitting} />
               <textarea className="input resize-none" rows={3} placeholder="What's on your mind?" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={1000} autoFocus />
               {(img || desc.trim()) && (
                 <AICaptionHelper kind="post" getImage={() => img} draft={desc} title={title} onPick={(o) => { if (o.title && !title.trim()) setTitle(o.title); setDesc(withHashtags(o)); }} />
@@ -85,7 +89,7 @@ export default function PostComposer({ autoOpen = false }) {
               <div className="flex items-center gap-2">
                 <div className="flex-1" />
                 <button type="button" className="btn-ghost" onClick={reset}>Cancel</button>
-                <button type="submit" disabled={submitting || (!img && !desc.trim())} className="btn">{submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-4 h-4" /> Publish</>}</button>
+                <button type="submit" disabled={submitting || nsfw === null || (!img && !desc.trim())} className="btn">{submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-4 h-4" /> Publish</>}</button>
               </div>
             </div>
           </motion.form>

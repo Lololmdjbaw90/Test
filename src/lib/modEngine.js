@@ -15,7 +15,7 @@
 //  4. Who it's aimed at: insults near "you" count far more than insults at a
 //     thing ("this game is stupid").
 //  5. Personal info (phone numbers, cards that pass the Luhn check, addresses,
-//     emails), links (shorteners, invites, unknown sites), CAPS, floods,
+//     emails), links (shorteners, invites, unknown sites), floods,
 //     mentions, gibberish and length.
 //  6. A score per category; how strict depends on where the text goes.
 //     Borderline results are sent on to AI when it's available.
@@ -251,9 +251,7 @@ export function analyze(text, kind = "message") {
   }
   if (scores.scam && links.length) add("scam", Math.max(scores.scam, 0.95), "scam + link");
 
-  // floods
-  const letters = raw.replace(/[^A-Za-z]/g, "");
-  if (letters.length >= 12 && letters.replace(/[^A-Z]/g, "").length / letters.length >= 0.75) add("caps", 0.75, "caps");
+  // Match iOS. Check actual floods, regardless of capitalization.
   if (/(.)\1{11,}/u.test(raw)) add("flood", 0.8, "repeated letters");
   if ((raw.match(EMOJI) || []).length > 40) add("flood", 0.8, "emoji");
   if ((raw.match(/@\w+/g) || []).length > 8) add("spam", 0.9, "mentions");

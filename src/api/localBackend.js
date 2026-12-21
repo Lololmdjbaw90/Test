@@ -132,8 +132,11 @@ function reelOfComment(c) {
   const id = String(c?.post_id || "");
   return id.startsWith("reel_") ? loadCollection("Reel").find((r) => r.id === id.slice(5)) : null;
 }
+const rated = new Set(["Commission", "CommunityPost", "Artwork", "Reel"]);
 function canCreate(user, name, data) {
   if (!user) return false;
+  if (rated.has(name) && typeof data?.nsfw !== "boolean") return false;
+  if (name === "Commission" && !same(data?.artist_email, user.email)) return false;
   if (isAdminUser(user)) return true;
   if (name === "SiteConfig" || name === "Log" || name === "User" || name === "AppUpdate") return false;
   if (name === "Reel") return same(data?.user_email, user.email);
@@ -151,6 +154,11 @@ function canCreate(user, name, data) {
 }
 function canUpdate(user, name, current, data = {}) {
   if (!user) return false;
+  if (rated.has(name) && "nsfw" in data && typeof data.nsfw !== "boolean") return false;
+  if (name === "User" && "role_tag" in data) {
+    if (!isAdminUser(user) || typeof data.role_tag !== "string" || Array.from(data.role_tag).length > 24) return false;
+    if (!isSiteOwner(user.email) && ["admin", "co_owner"].includes(current?.role)) return false;
+  }
   // Only site owners change who is an admin, or edit an owner's profile.
   if (name === "User" && !isSiteOwner(user.email) && (isSiteOwner(current?.email) || ("role" in data && (data.role || "user") !== (current?.role || "user")))) return false;
   if (isAdminUser(user)) return true;
@@ -397,7 +405,7 @@ const auth = {
   async updateMe(data) {
     const current = requireAuthSync();
     const safeData = { ...data };
-    ["role", "email", "id", "password_hash", "password_salt"].forEach((k) => delete safeData[k]);
+    ["role", "role_tag", "email", "id", "password_hash", "password_salt"].forEach((k) => delete safeData[k]);
     const updated = { ...current, ...safeData, updated_date: nowISO() };
     writeRaw(AUTH_KEY, JSON.stringify(publicUser(updated)));
     saveAccounts(loadAccounts().map((x) => x.id === updated.id ? { ...x, ...safeData, updated_date: updated.updated_date } : x));

@@ -34,7 +34,7 @@ export default function CommandPalette({ open, onClose, isDark, onToggleTheme })
       safe(base44.entities.CommunityPost.list("-created_date", 200)),
       safe(base44.entities.Community.list("-created_date", 100)),
       safe(base44.entities.MusicReview.list("-created_date", 100)),
-    ]).then(([users, artworks, posts, servers, tracks]) => { if (!cancelled) setData({ users, artworks, posts, servers, tracks }); });
+    ]).then(([users, artworks, posts, servers, tracks]) => { if (!cancelled) setData({ users, artworks: artworks.filter((x) => !x.nsfw), posts: posts.filter((x) => !x.nsfw), servers, tracks }); });
     return () => { cancelled = true; };
   }, [open]);
 

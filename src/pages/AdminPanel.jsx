@@ -9,7 +9,7 @@ import { displayName, isOnline, profileLink, timeAgo } from "@/lib/format";
 import { isSiteOwner } from "@/lib/admin";
 import { Page, PageHeader, EmptyState, CenterSpinner } from "@/components/common/Page";
 import { SearchInput, Segmented, ChipRow } from "@/components/common/Controls";
-import { useConfirm } from "@/components/common/Modal";
+import Modal, { useConfirm } from "@/components/common/Modal";
 import Avatar from "@/components/common/Avatar";
 import AdminSiteSettings from "@/components/admin/AdminSiteSettings";
 import { RulesSetupCard } from "@/components/admin/RulesSetup";
@@ -70,6 +70,9 @@ function ActivityChart({ data }) {
 export default function AdminPanel() {
   const { user: me, isAdmin } = useAuth();
   const confirm = useConfirm();
+  const [tagUser, setTagUser] = useState(null);
+  const [tag, setTag] = useState("");
+  const [savingTag, setSavingTag] = useState(false);
   const [data, setData] = useState(null);
   const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get("tab") === "settings" ? "settings" : "overview"));
   const [search, setSearch] = useState("");
@@ -84,13 +87,13 @@ export default function AdminPanel() {
   const content = useMemo(() => {
     if (!data) return [];
     return [
-      ...data.Artwork.map((x) => ({ collection: "Artwork", label: "Artwork", id: x.id, title: x.title, owner: x.user_display_name || x.created_by, date: x.created_date, image: x.image_url, link: `/Gallery?art=${x.id}` })),
-      ...data.CommunityPost.map((x) => ({ collection: "CommunityPost", label: "Post", id: x.id, title: x.title || x.description, owner: x.user_display_name, date: x.created_date, image: x.image_url, link: `/Community?post=${x.id}` })),
+      ...data.Artwork.map((x) => ({ collection: "Artwork", label: "Artwork", id: x.id, title: x.nsfw ? "NSFW" : x.title, owner: x.user_display_name || x.created_by, date: x.created_date, image: x.nsfw ? "" : x.image_url, link: `/Gallery?art=${x.id}` })),
+      ...data.CommunityPost.map((x) => ({ collection: "CommunityPost", label: "Post", id: x.id, title: x.nsfw ? "NSFW" : x.title || x.description, owner: x.user_display_name, date: x.created_date, image: x.nsfw ? "" : x.image_url, link: `/Community?post=${x.id}` })),
       ...data.MusicReview.map((x) => ({ collection: "MusicReview", label: "Track", id: x.id, title: x.title, owner: x.user_display_name, date: x.created_date, link: `/Music?track=${x.id}` })),
       ...data.Comment.map((x) => ({ collection: "Comment", label: "Comment", id: x.id, title: x.content, owner: x.user_display_name || x.user_full_name, date: x.created_date })),
       ...data.CommunityComment.map((x) => ({ collection: "CommunityComment", label: "Comment", id: x.id, title: x.content, owner: x.user_display_name, date: x.created_date })),
       ...data.ChannelMessage.filter((x) => x.type !== "join").map((x) => ({ collection: "ChannelMessage", label: "Message", id: x.id, title: x.content || "📷 Image", owner: x.user_display_name, date: x.created_date, image: x.image_url })),
-      ...data.Commission.map((x) => ({ collection: "Commission", label: "Commission", id: x.id, title: x.title, owner: x.artist_display_name, date: x.created_date })),
+      ...data.Commission.map((x) => ({ collection: "Commission", label: "Commission", id: x.id, title: x.nsfw ? "NSFW" : x.title, owner: x.artist_display_name, date: x.created_date })),
     ].sort((a, b) => new Date(b.date) - new Date(a.date));
   }, [data]);
 
@@ -107,6 +110,18 @@ export default function AdminPanel() {
     } catch (e) { toast.error(e?.message || "Could not delete."); }
   };
   const canManageAdmins = isSiteOwner(me.email);
+  const canTag = (u) => isAdmin && u.email !== me.email && !isSiteOwner(u.email) && (canManageAdmins || !["admin", "co_owner"].includes(u.role));
+  const saveTag = async () => {
+    if (!tagUser || !canTag(tagUser) || savingTag || Array.from(tag.trim()).length > 24) return;
+    setSavingTag(true);
+    try {
+      await base44.entities.User.update(tagUser.id, { role_tag: tag.trim() });
+      setTagUser(null);
+      toast.success(tag.trim() ? "Tag saved" : "Tag removed");
+      await load();
+    } catch (e) { toast.error(e?.message || "Could not save tag."); }
+    finally { setSavingTag(false); }
+  };
   const setRole = async (u, role) => {
     if (u.email === me.email) { toast.error("You can't change your own role"); return; }
     if (!canManageAdmins) { toast.error("Only the site owner can add or remove admins."); return; }
@@ -173,6 +188,7 @@ export default function AdminPanel() {
                   <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>{u.email} · joined {timeAgo(u.created_date)}</p>
                 </div>
                 <span className="badge-pink hidden sm:inline-flex" style={rank(u) < 2 ? undefined : { color: "var(--text-muted)", background: "var(--surface-2)", borderColor: "var(--border-c)" }}>{isSiteOwner(u.email) ? "owner" : u.role || "user"}</span>
+                {canTag(u) && <button className="btn-ghost text-xs max-w-32 truncate" onClick={() => { setTagUser(u); setTag(u.role_tag || ""); }} title="Edit profile role tag">{u.role_tag || "Add tag"}</button>}
                 {canManageAdmins && u.email !== me.email && !isSiteOwner(u.email) && (u.role === "admin"
                   ? <button onClick={() => setRole(u, "user")} className="btn-ghost text-xs" title="Remove admin"><ShieldOff className="w-4 h-4" /><span className="hidden md:inline">Remove admin</span></button>
                   : <button onClick={() => setRole(u, "admin")} className="btn-ghost text-xs" title="Make admin"><ShieldCheck className="w-4 h-4" /><span className="hidden md:inline">Make admin</span></button>)}
@@ -181,6 +197,13 @@ export default function AdminPanel() {
           </div>
         </div>
       )}
+
+      {tagUser && <Modal open onClose={() => setTagUser(null)} title="Profile role tag" subtitle={displayName(tagUser)}
+        footer={<button className="btn" disabled={savingTag || tag.trim() === (tagUser.role_tag || "")} onClick={saveTag}>{tag.trim() ? "Save tag" : "Remove tag"}</button>}>
+        <label className="label" htmlFor="role-tag">Tag name</label>
+        <input id="role-tag" className="input" maxLength={24} placeholder="Featured artist" value={tag} onChange={(e) => setTag(e.target.value)} />
+        <p className="text-sm mt-2">This label gives no permissions. Clear the field to remove it.</p>
+      </Modal>}
 
       {tab === "content" && (
         <div className="space-y-4">

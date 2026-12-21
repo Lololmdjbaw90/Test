@@ -1,4 +1,4 @@
-import { LayoutGrid, Home, Grid2X2, Users, Music, Crown, MessageCircle, UserCheck, Server, Store, Upload, ClipboardList, Shield, Settings, UserCircle, Clapperboard, Megaphone } from "lucide-react";
+import { EyeOff, LayoutGrid, Home, Grid2X2, Users, Music, Crown, MessageCircle, UserCheck, Server, Store, Upload, ClipboardList, Shield, Settings, UserCircle, Clapperboard, Megaphone } from "lucide-react";
 
 export const NAV_SECTIONS = [
   {
@@ -23,6 +23,7 @@ export const NAV_SECTIONS = [
   {
     label: "Create",
     items: [
+      { label: "NSFW", path: "/NSFW", icon: EyeOff },
       { label: "Commissions", path: "/Commissions", icon: Store },
       { label: "What's new", path: "/Updates", icon: Megaphone, badge: "updates" },
     ],
@@ -44,6 +45,7 @@ export const EXPLORE_NAV = [
   { label: "Top Artists", path: "/TopArtists", icon: Crown, tint: ["#ffe08a", "#f5b43c"] },
   { label: "Servers", path: "/Communities", icon: Server, tint: ["#a5b4fc", "#6366f1"] },
   { label: "Friends", path: "/Friends", icon: UserCheck, badge: "friends", tint: ["#9be7ff", "#22a6d6"] },
+  { label: "NSFW", path: "/NSFW", icon: EyeOff, tint: ["#c4b5fd", "#7c3aed"] },
   { label: "Commissions", path: "/Commissions", icon: Store, tint: ["#f9a8d4", "#db2777"] },
 ];
 export const MORE_NAV = [

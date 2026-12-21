@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { applyEvent } from "@/api/queryUtils";
 
@@ -11,7 +11,7 @@ const LOADING_TIMEOUT = 10000;
 //
 //   const { data, loading, reload, setData } = useLiveQuery("CommunityPost", null, { sort: "-created_date" });
 //   const { data } = useLiveQuery("Comment", { artwork_id: id }, { sort: "created_date", enabled: !!id });
-export function useLiveQuery(entityName, query = null, { sort = null, limit = null, enabled = true, live = true, onEvent } = {}) {
+export function useLiveQuery(entityName, query = null, { sort = null, limit = null, enabled = true, live = true, includeNSFW = false, onEvent } = {}) {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState(null);
@@ -70,7 +70,11 @@ export function useLiveQuery(entityName, query = null, { sort = null, limit = nu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, enabled, live]);
 
-  return { data, setData, loading, error, reload: load };
+  const visible = useMemo(() => {
+    if (includeNSFW || !["Commission", "Artwork", "CommunityPost", "Reel"].includes(entityName)) return data;
+    return data.filter((item) => item.nsfw !== true);
+  }, [data, entityName, includeNSFW]);
+  return { data: visible, setData, loading, error, reload: load };
 }
 
 // Older pages behind a newest-first live list (long chats): `older` holds

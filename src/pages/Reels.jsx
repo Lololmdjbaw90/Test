@@ -1,3 +1,4 @@
+import { useRatedLink } from "@/components/common/ContentRating";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Camera, ChevronDown, ChevronUp, Clapperboard, Loader2, X } from "lucide-react";
@@ -54,10 +55,13 @@ export default function ReelsPage() {
   // so good older reels still reach everyone.
   const { data: best, setData: setBest, loading: loadingBest } = useLiveQuery("Reel", null, { sort: "-rank_score", limit: 100, live: false });
   const loading = loadingNewest || loadingBest;
+  const { item: openedReel, warning } = useRatedLink("Reel", startId,
+    newest.find((item) => item.id === startId) || best.find((item) => item.id === startId), () => setParams({}));
   const reels = useMemo(() => {
+    if (openedReel?.nsfw) return [openedReel];
     const have = new Set(newest.map((r) => r.id));
     return [...newest, ...best.filter((r) => !have.has(r.id))];
-  }, [newest, best]);
+  }, [newest, best, openedReel]);
   const setData = useCallback((fn) => { setNewest(fn); setBest(fn); }, [setNewest, setBest]);
   useLikes("Reel", reels, me);
   const users = usePeople(useMemo(() => reels.map((r) => r.user_email), [reels]));
@@ -83,7 +87,7 @@ export default function ReelsPage() {
   // feed learns as you scroll without anything jumping under your thumb.
   const [order, setOrder] = useState([]); // [{ id, reason }]
   const [nonce, setNonce] = useState(0);
-  const orderKey = `${tab}|${tag}|${loading}|${nonce}`;
+  const orderKey = (openedReel?.id || "") + `${tab}|${tag}|${loading}|${nonce}`;
   const lastKey = useRef("");
   const scrollTarget = useRef(null);
   const candidates = useCallback(() => reels.filter((r) => !blocked.has(r.user_email) && (!tag || (r.tags || []).includes(tag)) && (tab === "foryou" || following.has(r.user_email) || friendEmails.includes(r.user_email))), [reels, blocked, tag, tab, following, friendEmails]);
@@ -248,6 +252,7 @@ export default function ReelsPage() {
 
   const items = order.map((x) => ({ ...x, reel: byId.get(x.id) })).filter((x) => x.reel);
 
+  if (warning) return warning;
   return (
     <div className="relative h-full bg-black text-white overflow-hidden reels-page">
       {/* top bar */}

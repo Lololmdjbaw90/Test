@@ -370,7 +370,7 @@ export function createFirebaseClient() {
     async updateMe(data) {
       const me = await currentUser();
       const safeData = cleanObject({ ...data });
-      ["role", "email", "id"].forEach((k) => delete safeData[k]);
+      ["role", "role_tag", "email", "id"].forEach((k) => delete safeData[k]);
       const next = { ...safeData, updated_date: nowISO() };
       await updateDoc(doc(db, "User", me.id), next);
       return { ...me, ...next };

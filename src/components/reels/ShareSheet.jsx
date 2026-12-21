@@ -57,7 +57,7 @@ export default function ShareSheet({ reel, anchorRef, me, friendEmails = [], use
       const base = {
         content: [note.trim(), `🎬 ${reel.user_display_name}'s reel: ${url}`].filter(Boolean).join("\n"),
         image_url: "",
-        shared_reel: { id: reel.id, cover_url: reel.cover_url || (reel.kind === "photo" ? reel.media_url : ""), caption: String(reel.caption || "").slice(0, 120), by: reel.user_display_name || "" },
+        ...(!reel.nsfw && { shared_reel: { id: reel.id, cover_url: reel.cover_url || (reel.kind === "photo" ? reel.media_url : ""), caption: String(reel.caption || "").slice(0, 120), by: reel.user_display_name || "" } }),
         user_email: me.email, user_display_name: displayName(me), user_profile_picture: me.profile_picture || "",
         read_by: [me.email], reactions: {}, is_edited: false,
       };

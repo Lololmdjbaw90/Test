@@ -85,7 +85,7 @@ export default function ProfilePage() {
     const byIds = async (entity, ids) => {
       const out = [];
       for (let i = 0; i < ids.length; i += 30) out.push(...await base44.entities[entity].filter({ id: { $in: ids.slice(i, i + 30) } }).catch(() => []));
-      return out;
+      return out.filter((item) => !item.nsfw);
     };
     byIds("Artwork", (me?.saved_artworks || []).slice(-300)).then((rows) => live && setArtworks(rows));
     byIds("CommunityPost", (me?.saved_posts || []).slice(-300)).then((rows) => live && setRecentPosts(rows));
@@ -172,6 +172,7 @@ export default function ProfilePage() {
               {isOwn && <NameStylePicker currentStyle={profile.name_style} name={name} />}
             </div>
             <div className="flex flex-wrap items-center gap-2 mt-2">
+              {profile.role_tag && <span className="badge-pink" title="Profile tag">{profile.role_tag}</span>}
               {profile.role === "admin" && <span className="badge-pink"><Shield className="w-3 h-3" /> Admin</span>}
               <LevelBadge xp={profile.xp || 0} />
               <NitroBadge active={nitro} />

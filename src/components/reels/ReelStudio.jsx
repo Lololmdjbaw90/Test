@@ -1,3 +1,5 @@
+import { forStorage } from "@/lib/contentRating";
+import { ContentRating } from "@/components/common/ContentRating";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Hash, Loader2, Send } from "lucide-react";
@@ -43,12 +45,14 @@ const reelLength = (media, edits) => (media.kind === "video" ? totalLength(clips
 function PostStep({ media, edits, music, coverTime, coverUrl, onBack, onPosted }) {
   const { user } = useAuth();
   const [caption, setCaption] = useState("");
+  const [nsfw, setNSFW] = useState(null);
   const [busy, setBusy] = useState("");
   const [allowComments, setAllowComments] = useState(true);
   const tags = hashtags(caption);
   const clips = media.kind === "video" ? clipsOf(edits, media.duration) : [];
 
   const post = async () => {
+    if (nsfw === null) return;
     if (busy) return;
     if (hasLink(caption)) { toast.error("Links aren't allowed in captions"); return; }
     const mod = await checkText(caption, { user, where: "reel caption", kind: "caption" });
@@ -82,14 +86,15 @@ function PostStep({ media, edits, music, coverTime, coverUrl, onBack, onPosted }
       }
       setBusy("Posting…");
       const span = reelLength(media, edits);
-      const created = await base44.entities.Reel.create({
+      const created = await base44.entities.Reel.create(forStorage({
+        nsfw,
         user_email: user.email, user_display_name: displayName(user), user_profile_picture: user.profile_picture || "",
         kind: media.kind, media_url: mediaUrl, cover_url: cover, caption: caption.trim(), tags,
         music_url: music?.url || "", music_title: music?.title || "", music_artist: music?.artist || "", music_source: music?.source || "", media_urls: mediaUrls,
         edits: finalEdits, likes: [], views: 0, duration: Math.round(span * 10) / 10, comments_off: !allowComments,
-      });
-      toast.success("Your reel is live ✨");
-      onPosted(created.id);
+      }));
+      toast.success(nsfw ? "Posted to NSFW" : "Your reel is live ✨");
+      onPosted(nsfw ? null : created.id);
     } catch (e) {
       toast.error(e?.message || "Could not post your reel.");
       setBusy("");
@@ -120,6 +125,7 @@ function PostStep({ media, edits, music, coverTime, coverUrl, onBack, onPosted }
             aria-label="Caption"
           />
         </div>
+        <div className="mt-3"><ContentRating value={nsfw} onChange={setNSFW} disabled={!!busy} /></div>
         <div className="mt-3">
           <AICaptionHelper kind="reel" dark getImage={() => (media.kind === "photo" ? media.file : coverUrl)} draft={caption} onPick={(o) => setCaption(withHashtags(o).slice(0, 300))} />
         </div>
@@ -129,7 +135,7 @@ function PostStep({ media, edits, music, coverTime, coverUrl, onBack, onPosted }
           {media.kind === "video" && <li>✂️ {clips.length > 1 ? `${clips.length} clips · ` : ""}{reelLength(media, edits).toFixed(1)}s{edits.speed && edits.speed !== 1 ? ` at ${edits.speed}x` : ""}{edits.muted ? " · original sound off" : ""}</li>}
           {(edits.text || []).length > 0 && <li>🔤 {edits.text.length} text{edits.text.length === 1 ? "" : "s"}</li>}
           {media.files?.length > 1 && <li>🖼️ Slideshow of {media.files.length} pictures</li>}
-          <li>👀 Everyone on Sugerly can watch it in Reels</li>
+          <li>{nsfw ? "Only shown in NSFW with a blurred preview" : "Everyone on Sugerly can watch it in Reels"}</li>
         </ul>
         <button type="button" role="switch" aria-checked={allowComments} onClick={() => { feedback("toggle"); setAllowComments((v) => !v); }} className="mt-4 w-full flex items-center gap-3 p-3 rounded-2xl text-left" style={{ background: "rgb(255 255 255 / 0.08)" }}>
           <span className="flex-1 text-sm font-bold">Allow comments</span>
@@ -139,7 +145,7 @@ function PostStep({ media, edits, music, coverTime, coverUrl, onBack, onPosted }
         </button>
       </div>
       <div className="flex-shrink-0 px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-        <button onClick={post} disabled={!!busy} className="btn w-full !py-3.5 text-base">{busy ? <><Loader2 className="w-5 h-5 animate-spin" /> {busy}</> : <><Send className="w-5 h-5" /> Post reel</>}</button>
+        <button onClick={post} disabled={!!busy || nsfw === null} className="btn w-full !py-3.5 text-base">{busy ? <><Loader2 className="w-5 h-5 animate-spin" /> {busy}</> : <><Send className="w-5 h-5" /> Post reel</>}</button>
       </div>
     </div>
   );

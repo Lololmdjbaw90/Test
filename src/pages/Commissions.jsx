@@ -1,3 +1,5 @@
+import { forStorage } from "@/lib/contentRating";
+import { ContentRating, useRatedLink } from "@/components/common/ContentRating";
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -85,7 +87,7 @@ function Thumbs({ files, setFiles, max }) {
 function ListingModal({ open, existing, onClose }) {
   const { user } = useAuth();
   const fee = useFeePercent();
-  const blank = { title: "", description: "", is_open: true, tags: "", currency: "usd" };
+  const blank = { nsfw: null, title: "", description: "", is_open: true, tags: "", currency: "usd" };
   const [form, setForm] = useState(blank);
   const [tiers, setTiers] = useState([{ name: "Sketch", price: "", description: "", delivery_days: "" }, { name: "Full colour", price: "", description: "", delivery_days: "" }]);
   const [oldSamples, setOldSamples] = useState([]);
@@ -94,7 +96,7 @@ function ListingModal({ open, existing, onClose }) {
   useEffect(() => {
     if (!open) return;
     if (existing) {
-      setForm({ title: existing.title || "", description: existing.description || "", is_open: isOpen(existing), tags: (existing.tags || []).join(", "), currency: existing.currency || "usd" });
+      setForm({ nsfw: existing.nsfw === true, title: existing.title || "", description: existing.description || "", is_open: isOpen(existing), tags: (existing.tags || []).join(", "), currency: existing.currency || "usd" });
       setTiers((existing.tiers || []).map((t) => ({ name: t.name || "", price: String(t.price ?? ""), description: t.description || "", delivery_days: t.delivery_days ? String(t.delivery_days) : "" })));
       setOldSamples(existing.samples || []);
     } else {
@@ -106,18 +108,19 @@ function ListingModal({ open, existing, onClose }) {
   const setTier = (i, k, v) => setTiers((t) => t.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const valid = tiers.filter((t) => t.name.trim() && Number(t.price) >= 1);
   const submit = async () => {
-    if (!form.title.trim() || !valid.length) return;
+    if (form.nsfw === null || !form.title.trim() || !valid.length) return;
     setBusy(true);
     try {
       const mod = await checkText(`${form.title} ${form.description} ${valid.map((t) => `${t.name} ${t.description}`).join(" ")}`, { user, where: "commission", kind: "caption" });
       if (!mod.safe) { toast.error("Listing blocked", { description: mod.reason }); setBusy(false); return; }
       const urls = [...oldSamples, ...(await Promise.all(samples.map((s) => upload(s.file))))];
-      const data = {
-        title: form.title.trim(), description: form.description.trim(), is_open: form.is_open, currency: form.currency,
+      const data = forStorage({
+        nsfw: form.nsfw, title: form.title.trim(), description: form.description.trim(), is_open: form.is_open, currency: form.currency,
         tags: form.tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 6),
         tiers: valid.map((t) => ({ name: t.name.trim(), price: Number(t.price), description: t.description.trim(), delivery_days: t.delivery_days ? Number(t.delivery_days) : null })),
         samples: urls, artist_display_name: displayName(user), artist_profile_picture: user.profile_picture || "",
-      };
+      });
+      if (existing?.nsfw && !form.nsfw) data.covered_content = null;
       if (existing) await base44.entities.Commission.update(existing.id, data);
       else await base44.entities.Commission.create({ ...data, artist_email: user.email });
       toast.success(existing ? "Listing saved" : "Your shop is open!");
@@ -127,9 +130,10 @@ function ListingModal({ open, existing, onClose }) {
   };
   return (
     <Modal open={open} onClose={onClose} title={existing ? "Edit listing" : "Open your shop"} subtitle="What you draw, your prices and a few samples. Buyers pay by card." size="lg"
-      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn" disabled={busy || !form.title.trim() || !valid.length} onClick={submit}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : existing ? "Save" : "Publish"}</button></>}>
+      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn" disabled={busy || form.nsfw === null || !form.title.trim() || !valid.length} onClick={submit}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : existing ? "Save" : "Publish"}</button></>}>
       <div className="space-y-4">
         <div><label className="label" htmlFor="cm-title">Title</label><input id="cm-title" className="input" placeholder="e.g. Cute pet portraits" value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} maxLength={80} /></div>
+        <ContentRating value={form.nsfw} disabled={busy} onChange={(nsfw) => setForm((f) => ({ ...f, nsfw }))} />
         <div><label className="label" htmlFor="cm-desc">About</label><textarea id="cm-desc" className="input resize-none" rows={3} placeholder="Your style, what's included, how you work…" value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} maxLength={800} /></div>
         <div>
           <p className="label">Samples</p>
@@ -202,10 +206,12 @@ function ListingDetail({ commission, onClose, onEdit, onOrdered }) {
       const mod = await checkText(brief, { user, where: "commission request", kind: "post" });
       if (!mod.safe) { toast.error("Request blocked", { description: mod.reason }); setBusy(false); return; }
       const urls = await Promise.all(refs.map((s) => upload(s.file)));
+      const [artist] = await base44.entities.User.filter({ email: commission.artist_email });
+      if (!artist?.id) throw new Error("Could not find this artist. Please try again.");
       const created = await base44.entities.CommissionOrder.create({
-        commission_id: commission.id, commission_title: commission.title, tier_name: picked.name, cover_url: commission.samples?.[0] || "",
+        commission_id: commission.id, commission_title: commission.title, tier_name: picked.name, cover_url: commission.nsfw ? "" : commission.samples?.[0] || "",
         price: Number(picked.price), currency, brief: brief.trim(), references: urls,
-        buyer_email: user.email, buyer_name: displayName(user), artist_email: commission.artist_email, artist_name: commission.artist_display_name, artist_uid: "",
+        buyer_email: user.email, buyer_name: displayName(user), artist_email: commission.artist_email, artist_name: commission.artist_display_name, artist_uid: artist.id,
         status: "requested",
       });
       await base44.entities.Notification.create({
@@ -615,7 +621,7 @@ export default function CommissionsPage() {
   const [tab, setTab] = useState(params.get("order") ? "orders" : "explore");
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState(null);
-  const { data: commissions, loading } = useLiveQuery("Commission", null, { sort: "-created_date" });
+  const { data: commissions, loading } = useLiveQuery("Commission", null, { sort: "-created_date", includeNSFW: true });
   const { data: buyingRaw } = useLiveQuery("CommissionOrder", { buyer_email: user.email });
   const { data: sellingRaw } = useLiveQuery("CommissionOrder", { artist_email: user.email });
   const buying = useMemo(() => [...buyingRaw].sort(byNewest), [buyingRaw]);
@@ -631,7 +637,7 @@ export default function CommissionsPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = commissions.filter((c) => !q || [c.title, c.description, c.artist_display_name, ...(c.tags || [])].some((f) => String(f || "").toLowerCase().includes(q)));
+    let list = commissions.filter((c) => !c.nsfw).filter((c) => !q || [c.title, c.description, c.artist_display_name, ...(c.tags || [])].some((f) => String(f || "").toLowerCase().includes(q)));
     if (filter === "open") list = list.filter(isOpen);
     if (filter === "budget") list = list.filter((c) => (minPrice(c) ?? 0) < 50);
     if (filter === "top") list = list.filter((c) => rating(c) != null).sort((a, b) => rating(b) - rating(a));
@@ -639,7 +645,8 @@ export default function CommissionsPage() {
     return list;
   }, [commissions, search, filter]);
   const mine = commissions.filter((c) => c.artist_email === user.email);
-  const selected = commissions.find((c) => c.id === params.get("c")) || null;
+  const targetId = params.get("c");
+  const { item: selected, warning } = useRatedLink("Commission", targetId, commissions.find((c) => c.id === targetId), () => setParams({}));
   const openOrder = (id) => setParams({ order: id });
   const needBuy = buying.filter((o) => ["accepted", "delivered"].includes(o.status)).length;
   const needSell = selling.filter((o) => ["requested", "paid", "in_progress"].includes(o.status)).length;
@@ -655,6 +662,7 @@ export default function CommissionsPage() {
         <>
           <div className="flex flex-col sm:flex-row gap-3 sm:items-center mb-5">
             <Segmented options={[{ id: "all", label: "All" }, { id: "open", label: "Open now" }, { id: "budget", label: "Under 50" }, { id: "top", label: "Top rated" }]} value={filter} onChange={setFilter} size="sm" />
+            <Link to="/NSFW?kind=Commission" className="btn-outline text-sm">NSFW</Link>
             <SearchInput value={search} onChange={setSearch} placeholder="Search styles, artists, tags…" className="sm:w-72 sm:ml-auto" />
           </div>
           {loading ? (
@@ -715,8 +723,8 @@ export default function CommissionsPage() {
             <p className="label">Your listings</p>
             {mine.length === 0 ? <EmptyState icon={Store} title="Open your shop" text="List what you draw, your prices and a few samples." action={<button className="btn" onClick={() => setParams({ create: "1" })}>Open your shop</button>} /> : mine.map((c) => (
               <button key={c.id} onClick={() => setParams({ c: c.id })} className="card-sm p-3 flex items-center gap-3 w-full text-left">
-                {c.samples?.[0] ? <img src={c.samples[0]} alt="" className="w-14 h-14 rounded-2xl object-cover" /> : <span className="w-14 h-14 rounded-2xl" style={{ background: "var(--accent-grad)" }} />}
-                <div className="min-w-0 flex-1"><p className="font-bold truncate" style={{ color: "var(--text-primary)" }}>{c.title}</p><p className="text-xs" style={{ color: "var(--text-muted)" }}>{c.tiers?.length || 0} size{c.tiers?.length === 1 ? "" : "s"} · from {money(minPrice(c) ?? 0, c.currency || "usd")}</p></div>
+                {c.samples?.[0] ? <span className="w-14 h-14 rounded-2xl overflow-hidden"><img src={c.samples[0]} alt="" className={"w-full h-full object-cover" + (c.nsfw ? " blur-xl" : "")} /></span> : <span className="w-14 h-14 rounded-2xl" style={{ background: "var(--accent-grad)" }} />}
+                <div className="min-w-0 flex-1"><p className="font-bold truncate" style={{ color: "var(--text-primary)" }}>{c.nsfw ? "NSFW · View listing" : c.title}</p><p className="text-xs" style={{ color: "var(--text-muted)" }}>{c.tiers?.length || 0} size{c.tiers?.length === 1 ? "" : "s"} · from {money(minPrice(c) ?? 0, c.currency || "usd")}</p></div>
                 <StatusPill open={isOpen(c)} />
               </button>
             ))}
@@ -726,6 +734,7 @@ export default function CommissionsPage() {
       )}
 
       <ListingModal open={params.get("create") === "1" || !!editing} existing={editing} onClose={() => { setEditing(null); setParams({}); }} />
+      {warning}
       {selected && <ListingDetail key={selected.id} commission={selected} onClose={() => setParams({})} onEdit={(c) => { setParams({}); setEditing(c); }} onOrdered={(id) => { setTab("orders"); setParams({ order: id }); }} />}
       {order && <OrderModal key={order.id + order.status} order={order} onClose={() => setParams({})} />}
     </Page>

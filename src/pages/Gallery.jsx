@@ -1,3 +1,4 @@
+import { useRatedLink } from "@/components/common/ContentRating";
 import React, { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AnimatePresence } from "framer-motion";
@@ -55,7 +56,7 @@ export default function Gallery() {
 
   const openId = params.get("art");
   const openIndex = filtered.findIndex((a) => a.id === openId);
-  const open = openIndex >= 0 ? filtered[openIndex] : artworks.find((a) => a.id === openId) || null;
+  const { item: open, warning } = useRatedLink("Artwork", openId, artworks.find((x) => x.id === openId), () => setOpen(null));
   const setOpen = useCallback((id) => {
     setParams((p) => { const n = new URLSearchParams(p); if (id) n.set("art", id); else n.delete("art"); return n; }, { replace: !!openId });
   }, [setParams, openId]);
@@ -86,6 +87,7 @@ export default function Gallery() {
 
   return (
     <Page width="max-w-7xl">
+      {warning}
       <PageHeader
         eyebrow="Curated showcase"
         title="Gallery"

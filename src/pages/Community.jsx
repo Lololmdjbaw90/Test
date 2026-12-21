@@ -1,3 +1,4 @@
+import { useRatedLink } from "@/components/common/ContentRating";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -150,7 +151,7 @@ export default function CommunityPage() {
   }, [posts, me?.email, usersByEmail, taste, feed.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openId = params.get("post");
-  const open = posts.find((p) => p.id === openId) || null;
+  const { item: open, warning } = useRatedLink("CommunityPost", openId, posts.find((x) => x.id === openId), () => setOpen(null));
   const update = (fn) => setParams((p) => { const n = new URLSearchParams(p); fn(n); return n; });
   const setOpen = (id) => { if (id) markSeen(id); update((n) => { if (id) n.set("post", id); else n.delete("post"); n.delete("compose"); }); };
   // Where the open post sits in the feed you're looking at (for swiping), and
@@ -203,6 +204,7 @@ export default function CommunityPage() {
 
   return (
     <Page width="max-w-[1120px]">
+      {warning}
       <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-8 xl:gap-12 items-start">
         <div className="min-w-0 w-full max-w-[640px] mx-auto">
           <header className="flex items-center gap-3 mb-5">

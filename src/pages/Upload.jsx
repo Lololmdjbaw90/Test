@@ -1,3 +1,5 @@
+import { forStorage } from "@/lib/contentRating";
+import { ContentRating } from "@/components/common/ContentRating";
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -17,6 +19,7 @@ const MEDIUMS = ["painting", "digital", "drawing", "photography", "sculpture", "
 export default function UploadPage() {
   const navigate = useNavigate();
   const { user, isAdmin } = useAuth();
+  const [nsfw, setNSFW] = useState(null);
   const [form, setForm] = useState({ title: "", description: "", medium: "digital", year: String(new Date().getFullYear()), featured: false });
   const [imgFile, setImgFile] = useState(null);
   const [imgPreview, setImgPreview] = useState(null);
@@ -31,7 +34,7 @@ export default function UploadPage() {
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = async (e) => {
     e.preventDefault();
-    if (!imgFile || !form.title.trim()) return;
+    if (nsfw === null || !imgFile || !form.title.trim()) return;
     const mod = await checkText(`${form.title}\n${form.description || ""}`, { user, where: "artwork", kind: "caption" });
     if (!mod.safe) { toast.error(mod.reason); return; }
     setSubmitting(true);
@@ -39,11 +42,11 @@ export default function UploadPage() {
       const { file_url } = await base44.integrations.Core.UploadFile({ file: imgFile });
       let music_url = "";
       if (musicFile) music_url = (await base44.integrations.Core.UploadFile({ file: musicFile })).file_url;
-      const art = await base44.entities.Artwork.create({ ...form, title: form.title.trim(), image_url: file_url, music_url, likes: [], user_email: user.email, user_display_name: displayName(user), user_profile_picture: user.profile_picture || "" });
+      const art = await base44.entities.Artwork.create(forStorage({ ...form, nsfw, featured: !nsfw && form.featured, title: form.title.trim(), image_url: file_url, music_url, likes: [], user_email: user.email, user_display_name: displayName(user), user_profile_picture: user.profile_picture || "" }));
       base44.entities.Log.create({ action: "artwork_added", details: `Added: "${form.title.trim()}"`, user_email: user.email }).catch(() => {});
       setDone(true);
-      toast.success("Artwork published");
-      setTimeout(() => navigate(`/Gallery?art=${art.id}`), 1300);
+      toast.success(nsfw ? "Posted to NSFW" : "Artwork published");
+      setTimeout(() => navigate(nsfw ? "/NSFW?kind=Artwork" : `/Gallery?art=${art.id}`), 1300);
     } catch (err) {
       toast.error(err?.message || "Upload failed.");
       setSubmitting(false);
@@ -69,15 +72,16 @@ export default function UploadPage() {
         <div className="card p-5 sm:p-6 space-y-4 relative overflow-hidden">
           {done && <Confetti />}
           <div><label className="label" htmlFor="up-title">Title</label><input id="up-title" className="input" placeholder="Name your piece" value={form.title} onChange={set("title")} required maxLength={80} /></div>
+          <ContentRating value={nsfw} onChange={setNSFW} disabled={submitting} />
           <div><label className="label" htmlFor="up-desc">Description</label><textarea id="up-desc" className="input resize-none" rows={4} placeholder="The story behind it…" value={form.description} onChange={set("description")} maxLength={600} /></div>
           <div className="grid grid-cols-2 gap-3">
             <div><label className="label" htmlFor="up-medium">Medium</label><select id="up-medium" className="input capitalize" value={form.medium} onChange={set("medium")}>{MEDIUMS.map((m) => <option key={m} value={m}>{m.replace("_", " ")}</option>)}</select></div>
             <div><label className="label" htmlFor="up-year">Year</label><input id="up-year" className="input" value={form.year} onChange={set("year")} maxLength={4} /></div>
           </div>
-          <div className="card-sm p-3.5"><Toggle checked={form.featured} onChange={(v) => setForm((f) => ({ ...f, featured: v }))} label="Feature on the home page" description="Featured pieces appear first in the gallery and on Home." /></div>
+          {!nsfw && <div className="card-sm p-3.5"><Toggle checked={form.featured} onChange={(v) => setForm((f) => ({ ...f, featured: v }))} label="Feature on the home page" description="Featured pieces appear first in the gallery and on Home." /></div>}
           <AnimatePresence mode="wait">
-            <motion.button key={done ? "done" : "submit"} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} type="submit" disabled={submitting || !imgFile || !form.title.trim()} className="btn w-full py-3">
-              {done ? <><Check className="w-4 h-4" /> Published!</> : submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</> : <><UploadIcon className="w-4 h-4" /> Publish to gallery</>}
+            <motion.button key={done ? "done" : "submit"} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} type="submit" disabled={submitting || nsfw === null || !imgFile || !form.title.trim()} className="btn w-full py-3">
+              {done ? <><Check className="w-4 h-4" /> Published!</> : submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</> : <><UploadIcon className="w-4 h-4" /> {nsfw ? "Publish to NSFW" : "Publish to gallery"}</>}
             </motion.button>
           </AnimatePresence>
         </div>

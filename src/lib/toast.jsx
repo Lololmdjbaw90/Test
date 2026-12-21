@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
@@ -36,8 +37,8 @@ export function Toaster() {
     return () => subscribers.delete(onToast);
   }, []);
 
-  return (
-    <div className="fixed z-[200] top-[calc(env(safe-area-inset-top)+0.75rem)] md:top-auto md:bottom-5 left-1/2 -translate-x-1/2 md:left-auto md:right-5 md:translate-x-0 flex flex-col gap-2 w-[min(92vw,380px)] pointer-events-none" aria-live="polite">
+  return createPortal(
+    <div className="fixed z-[1000] top-[calc(env(safe-area-inset-top)+0.75rem)] md:top-auto md:bottom-5 left-1/2 -translate-x-1/2 md:left-auto md:right-5 md:translate-x-0 flex flex-col gap-2 w-[min(92vw,380px)] pointer-events-none" aria-live="polite">
       <AnimatePresence initial={false}>
         {items.map((t) => {
           const Icon = ICONS[t.type] || Info;
@@ -65,6 +66,6 @@ export function Toaster() {
           );
         })}
       </AnimatePresence>
-    </div>
+    </div>, document.body
   );
 }
