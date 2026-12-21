@@ -514,21 +514,7 @@ struct MainShell: View {
     private var framed: some View {
         ShellTabs(nav: nav)
             .environment(\.backgroundPaused, model.showMenu || model.showCreate || nav.composer != nil || calls.incoming != nil)
-            .overlay(alignment: .top) {
-                if let toast = model.toast {
-                    ToastView(toast: toast)
-                        .padding(.top, 6)
-                        .transition(.slideIn(from: .top))
-                        .onTapGesture { withMotion(Motion.exit) { model.toast = nil } }
-                        // A flick up sends it away.
-                        .gesture(DragGesture(minimumDistance: 6).onEnded { v in
-                            if v.translation.height < -8 || v.predictedEndTranslation.height < -40 {
-                                withMotion(Motion.exit) { model.toast = nil }
-                            }
-                        })
-                        .zIndex(10)
-                }
-            }
+            .background(ToastPresenter(model: model))
             .overlay(alignment: .top) {
                 if let incoming = calls.incoming {
                     IncomingCallBanner(call: incoming)

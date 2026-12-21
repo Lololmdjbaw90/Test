@@ -15,6 +15,7 @@ struct PolishUITestHost: View {
     @State private var playhead = 0.0
     @State private var editor: TextSticker?
     private var preview: Bool { ProcessInfo.processInfo.arguments.contains("--design-preview") }
+    @State private var commentSheet = false
     @State private var tab = 0
     @State private var likes = false
     @State private var action = "Ready"
@@ -53,6 +54,15 @@ struct PolishUITestHost: View {
             }
             if ProcessInfo.processInfo.arguments.contains("--check-recording-policy") {
                 RecordingPerformanceFixture()
+            } else if tab == 15 {
+                Button("Open comments") { commentSheet = true }
+                    .sheet(isPresented: $commentSheet) {
+                        Button("Check comment") {
+                            let message = "OMG ITS SO CUTE!!!"
+                            let ok = !ModEngine.analyze(message, kind: .comment).blocked && !ModEngine.analyze(message, kind: .message).blocked
+                            model.showToast(ok ? "Excited comment allowed" : "Unexpected filter warning")
+                        }
+                    }
             } else if tab == 0 {
                 Text(stickers.first.map { String(format: "%.2f,%.2f", $0.start, $0.end ?? 10) } ?? "Deleted")
                     .accessibilityIdentifier("timing-value")
@@ -129,6 +139,7 @@ struct PolishUITestHost: View {
             }
         }
         .sugarBackground()
+        .background(ToastPresenter(model: model))
         // Everything the real pages read (the top bar's bell, the music and
         // call bar), without logging in.
         .environment(posts).environment(notes).environment(player).environment(chats)
@@ -139,6 +150,7 @@ struct PolishUITestHost: View {
             if preview {
                 let args = ProcessInfo.processInfo.arguments
                 tab = args.contains("--preview-servers") ? 13 : args.contains("--preview-server-page") ? 14 : args.contains("--preview-call") ? 10 : args.contains("--preview-loading") ? 11 : args.contains("--preview-new-art") ? 12 : args.contains("--preview-chat-history") ? 9 : args.contains("--preview-commission") ? 8 : args.contains("--preview-profile") ? 6 : args.contains("--preview-appearance") ? 7 : args.contains("--preview-community") ? 2 : args.contains("--preview-chats") ? 5 : 4
+                if args.contains("--preview-toast") { tab = 15 }
                 posts.posts = [
                     Post(["id": "sample-post", "user_email": "luna@example.invalid", "user_display_name": "Luna", "title": "Little things, big smiles", "content": "Made time to draw today. What are you working on? #art", "created_date": FS.nowISO()]),
                     Post(["id": "sample-post-2", "user_email": "kai@example.invalid", "user_display_name": "Kai", "title": "Your daily reminder", "content": "You don’t have to finish everything today. A little progress counts too.", "created_date": FS.nowISO()]),

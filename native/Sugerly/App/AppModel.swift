@@ -43,7 +43,7 @@ final class AppModel {
         TapSound.play(error || icon.hasPrefix("exclamationmark") ? .error : .chime)
         withMotion(.spring(response: 0.36, dampingFraction: 0.82)) { toast = next }
         Task {
-            try? await Task.sleep(for: .seconds(2.4))
+            try? await Task.sleep(for: .seconds(error ? 4.5 : 2.4))
             if toast?.id == next.id { withAnimation(.easeOut(duration: 0.25)) { toast = nil } }
         }
     }

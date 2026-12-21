@@ -429,7 +429,6 @@ enum ModerationLexicon {
         "link": "Links like that aren't allowed here.",
         "profanity": "Too much swearing. Try toning it down.",
         "name": "Names can't have rude words or links.",
-        "caps": "Easy on the CAPS.",
         "flood": "That's a lot of the same thing at once.",
         "length": "That's too long.",
         "duplicate": "You just sent that.",

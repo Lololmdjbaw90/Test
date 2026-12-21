@@ -760,7 +760,7 @@ struct ReelStudioView: View {
                 "user_email": me.email, "user_display_name": me.displayName, "user_profile_picture": me.picture,
                 "created_by": me.email, "created_date": now, "updated_date": now,
             ]
-            let created = try await FS.create("Reel", record)
+            let created = try await FS.create("Reel", RatedContent.forStorage(record))
             if !nsfw {
                 NotificationCenter.default.post(name: ReelsView.posted, object: Reel(created))
                 model.tabRequest = .reels

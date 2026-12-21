@@ -1,6 +1,22 @@
 import XCTest
 
 final class CommissionEditingTests: XCTestCase {
+    func testEnthusiasticCommentAndBannerAboveSheet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--polish-ui-test", "--design-preview", "--preview-toast"]
+        app.launch()
+        let open = app.buttons["Open comments"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let check = app.buttons["Check comment"]
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+        check.tap()
+        let banner = app.staticTexts["Excited comment allowed"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 3))
+        XCTAssertTrue(banner.isHittable)
+        XCTAssertTrue(check.isHittable)
+    }
+
     func testListingRatingSwitchesBetweenGeneralAndNSFW() {
         let app = XCUIApplication()
         app.launchArguments = ["--polish-ui-test", "--design-preview", "--preview-commission"]

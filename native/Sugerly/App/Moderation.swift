@@ -13,7 +13,7 @@ import SwiftUI
 //     look-alike letters, stretched and spaced-out letters), then word lists,
 //     phrases, threat/self-harm patterns, who an insult is aimed at, Apple's
 //     sentiment model, personal info (phones, cards via Luhn, addresses),
-//     links, CAPS and floods. Strictness depends on where the text goes.
+//     links and floods. Strictness depends on where the text goes.
 //  5. Borderline text gets a second opinion from Gemini (Firebase AI Logic)
 //     when it's reachable.
 //  6. Bad behaviour adds strikes; strikes in the last day add up to mutes of
@@ -335,8 +335,7 @@ enum ModEngine {
         if let scam = scores["scam"], !links.isEmpty { add("scam", max(scam, 0.95), "scam + link") }
 
         // Floods
-        let letters = raw.filter { $0.isASCII && $0.isLetter }
-        if letters.count >= 12 && Double(letters.filter(\.isUppercase).count) / Double(letters.count) >= 0.75 { add("caps", 0.75, "caps") }
+        // Capitalization alone is not spam. Count actual repetition below.
         var run = 0
         var last: Character?
         var longest = 0

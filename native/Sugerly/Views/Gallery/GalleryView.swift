@@ -838,7 +838,7 @@ struct NewArtworkView: View {
                 "likes": [String](), "created_by": me.email, "created_date": now, "updated_date": now,
                 "allow_download": allowDownload,
             ]
-            let created = try await FS.create("Artwork", doc)
+            let created = try await FS.create("Artwork", RatedContent.forStorage(doc))
             if !nsfw { ArtworkEvents.publish(Artwork(created)) }
             try? await model.addToMe(["xp": 25, "coins": 5])
             dismiss()

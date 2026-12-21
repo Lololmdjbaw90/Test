@@ -53,6 +53,37 @@ enum RatedContent: String, CaseIterable {
         }
     }
 
+    // Older versions only know the top-level media and caption fields.
+    // Keep those safe to render while preserving IDs for reports and orders.
+    private static let protectedKeys = [
+        "image_url", "cover_url", "media_url", "media_urls", "samples", "music_url",
+        "caption", "title", "description", "tags", "tiers", "music_title", "music_artist"
+    ]
+
+    static func forStorage(_ data: Doc) -> Doc {
+        guard data.bool("nsfw") else { return data }
+        var result = data
+        var body: Doc = [:]
+        for key in protectedKeys {
+            guard let value = data[key] else { continue }
+            body[key] = value
+            switch key {
+            case "media_urls", "samples", "tags", "tiers": result[key] = [String]()
+            case "title", "caption": result[key] = "Sensitive content"
+            default: result[key] = ""
+            }
+        }
+        result["covered_content"] = body
+        return result
+    }
+
+    static func forViewer(_ data: Doc) -> Doc {
+        guard data.bool("nsfw"), let body = data["covered_content"] as? Doc else { return data }
+        var result = data
+        for key in protectedKeys where body[key] != nil { result[key] = body[key] }
+        return result
+    }
+
     // Shared links and notifications enter the same covered view as browsing.
     func route(_ doc: Doc) -> Route {
         if doc.bool("nsfw") { return .nsfw(self, doc.str("id")) }
@@ -207,7 +238,7 @@ struct NSFWSection: View {
             }
             guard !Task.isCancelled, category == kind else { return }
             loadedCategory = kind
-            rows = docs.filter { $0.bool("nsfw") }
+            rows = docs.filter { $0.bool("nsfw") }.map(RatedContent.forViewer)
         } catch {
             guard !Task.isCancelled, category == kind else { return }
             failed = true

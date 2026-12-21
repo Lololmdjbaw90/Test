@@ -1535,7 +1535,7 @@ struct NewPostView: View {
                 "user_profile_picture": me.picture, "likes": [String](), "created_by": me.email,
                 "created_date": now, "updated_date": now,
             ]
-            try await FS.create("CommunityPost", data)
+            try await FS.create("CommunityPost", RatedContent.forStorage(data))
             if let draftId { Drafts.delete("posts", draftId) }
             try? await model.addToMe(["xp": 20, "coins": 5])
             await onPosted()

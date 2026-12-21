@@ -101,7 +101,7 @@ struct ToastView: View {
                 .frame(width: 30, height: 30)
                 .background(toast.error ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(Theme.gradient), in: Circle())
                 .symbolEffect(.bounce, value: toast.id)
-            Text(toast.text).font(.jakarta(14, .bold)).foregroundStyle(Palette.text).lineLimit(2)
+            Text(toast.text).font(.jakarta(14, .bold)).foregroundStyle(Palette.text).lineLimit(4).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.leading, 8)
         .padding(.trailing, 18)

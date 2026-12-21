@@ -507,7 +507,7 @@ struct CommissionsView: View {
         let boughtDocs = await bought
         let soldDocs = await sold
         withAnimation(Motion.pick(.smooth(duration: 0.4))) {
-            if let listingDocs { list = listingDocs.map(Commission.init) }
+            if let listingDocs { list = listingDocs.map(RatedContent.forViewer).map(Commission.init) }
             if let boughtDocs { buying = boughtDocs.map(CommissionOrder.init).sorted(by: newest) }
             if let soldDocs { selling = soldDocs.map(CommissionOrder.init).sorted(by: newest) }
         }
@@ -2036,11 +2036,12 @@ struct NewCommissionView: View {
             ]
             if let existing {
                 data["updated_date"] = FS.nowISO()
-                try await FS.update("Commission", existing.id, data)
+                if !nsfw && existing.isNSFW { data["covered_content"] = NSNull() }
+                try await FS.update("Commission", existing.id, RatedContent.forStorage(data))
                 model.showToast("Listing saved", icon: "storefront.fill")
             } else {
                 data["artist_email"] = me.email
-                _ = try await FS.create("Commission", data)
+                _ = try await FS.create("Commission", RatedContent.forStorage(data))
                 model.showToast(nsfw ? "Listing posted to NSFW" : "Your shop is open!", icon: "storefront.fill")
             }
             await onDone()
