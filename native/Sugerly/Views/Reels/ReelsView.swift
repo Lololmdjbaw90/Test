@@ -1260,7 +1260,7 @@ struct ReelPage: View {
             "title": reel.musicTitle.isEmpty ? "Original sound" : reel.musicTitle,
             "user_display_name": reel.musicTitle.isEmpty ? reel.authorName : reel.musicArtist,
             "music_url": link,
-            "cover_url": reel.coverURL.isEmpty ? (author?.picture ?? reel.authorPicture) : reel.coverURL,
+            "cover_url": reel.isNSFW || reel.coverURL.isEmpty ? (author?.picture ?? reel.authorPicture) : reel.coverURL,
         ])
         model.soundRequest = track
     }

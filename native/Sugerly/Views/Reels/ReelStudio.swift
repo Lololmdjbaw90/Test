@@ -365,6 +365,7 @@ struct ReelStudioView: View {
     @State private var backdrop: UIImage?
 
     // posting
+    @State private var nsfw: Bool?
     @State private var caption = ""
     @State private var allowComments = true
     @State private var postCover: UIImage?
@@ -484,6 +485,7 @@ struct ReelStudioView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     postCard
+                    ContentRatingPicker(selection: $nsfw).foregroundStyle(.white).disabled(busy)
                     commentsSwitch
                     if let error { Text(error).font(.jakarta(13, .semibold)).foregroundStyle(Palette.danger) }
                 }
@@ -583,7 +585,7 @@ struct ReelStudioView: View {
                 }
             }
             .buttonStyle(GradientButtonStyle(height: 56))
-            .disabled(busy)
+            .disabled(busy || nsfw == nil)
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
@@ -633,6 +635,7 @@ struct ReelStudioView: View {
         doc.clear()
         doc.setSound(nil)
         caption = ""
+        nsfw = nil
         allowComments = true
         postCover = nil
         draftId = nil
@@ -691,6 +694,7 @@ struct ReelStudioView: View {
         doc.restoreDraft(look: restored.look, stickers: restored.stickers, strokes: restored.strokes, crop: crop,
                          trim: (start: d.trimStart, end: d.trimEnd), speed: d.speed, slideSeconds: d.slideSeconds)
         draftId = d.id
+        nsfw = nil
         caption = d.caption
         allowComments = d.allowComments
         error = nil
@@ -700,7 +704,7 @@ struct ReelStudioView: View {
     // MARK: posting
 
     private func post() async {
-        guard let me = model.me, doc.hasMedia else { return }
+        guard let nsfw, let me = model.me, doc.hasMedia else { return }
         guard !Moderation.hasLink(caption) else { error = "Links aren't allowed in captions."; return }
         guard await TextGuard.clear([caption], kind: .caption, model: model) else { return }
         busy = true
@@ -719,11 +723,11 @@ struct ReelStudioView: View {
                 let data = try Data(contentsOf: exported)
                 guard data.count < 58 * 1024 * 1024 else { throw APIError(message: "That video is too big — trim it a little shorter.") }
                 status = "Uploading…"
-                mediaURL = try await StorageClient.upload(data, contentType: "video/mp4", fileExtension: "mp4")
+                mediaURL = try await StorageClient.upload(data, contentType: "video/mp4", fileExtension: "mp4", markedNSFW: nsfw)
                 var cover = postCover
                 if cover == nil { cover = await doc.coverImage() }
                 if let cover, let jpeg = ImageTools.jpeg(cover, maxSide: 1080) {
-                    coverURL = try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg")
+                    coverURL = try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg", markedNSFW: nsfw)
                 }
             } else {
                 status = "Getting your pictures ready…"
@@ -731,7 +735,7 @@ struct ReelStudioView: View {
                 status = "Uploading pictures…"
                 for photo in baked {
                     if let jpeg = ImageTools.jpeg(photo, maxSide: 1600) {
-                        mediaURLs.append(try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg"))
+                        mediaURLs.append(try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg", markedNSFW: nsfw))
                     }
                 }
                 mediaURL = mediaURLs.first ?? ""
@@ -747,7 +751,7 @@ struct ReelStudioView: View {
                 edits["slide_durations"] = doc.slideSeconds
             }
             let record: Doc = [
-                "kind": kind, "media_url": mediaURL, "media_urls": mediaURLs.count > 1 ? mediaURLs : [String](),
+                "nsfw": nsfw, "kind": kind, "media_url": mediaURL, "media_urls": mediaURLs.count > 1 ? mediaURLs : [String](),
                 "cover_url": coverURL, "caption": caption.trimmingCharacters(in: .whitespacesAndNewlines),
                 "music_title": sound?.title ?? "", "music_artist": sound?.artist ?? "", "music_url": sound?.audioURL ?? "",
                 "music_source": source, "duration": (length * 10).rounded() / 10, "edits": edits,
@@ -757,14 +761,15 @@ struct ReelStudioView: View {
                 "created_by": me.email, "created_date": now, "updated_date": now,
             ]
             let created = try await FS.create("Reel", record)
-            // Show it at the top of your feed right away.
-            NotificationCenter.default.post(name: ReelsView.posted, object: Reel(created))
-            model.tabRequest = .reels
+            if !nsfw {
+                NotificationCenter.default.post(name: ReelsView.posted, object: Reel(created))
+                model.tabRequest = .reels
+            }
             if let draftId { Drafts.delete("reels", draftId) }
             try? await model.addToMe(["xp": 30, "coins": 5])
             doc.player.teardown()
             dismiss()
-            model.showToast("Your reel is live! +30 XP", icon: "play.rectangle.fill")
+            model.showToast(nsfw ? "Posted to NSFW" : "Your reel is live! +30 XP", icon: "play.rectangle.fill")
         } catch {
             TextGuard.forget(.caption, model: model)
             self.error = PostProblem.message(error)

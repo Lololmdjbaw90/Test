@@ -120,7 +120,6 @@ struct ProfileContent: View {
 
     private var following: Bool { model.me?.following.contains(person.email) ?? false }
     // Counted by the database, so it's right however many people there are.
-    @State private var artistVerified = false
     @State private var followers = 0
     private var totalLikes: Int { posts.reduce(0) { $0 + $1.likeTotal } }
     // Three across on iPhone, four on iPad.
@@ -168,7 +167,6 @@ struct ProfileContent: View {
         .refreshable { await load(); await loadSaved() }
         .task(id: person.email) {
             await load()
-            artistVerified = (try? await FS.get("SiteConfig", "artist-" + person.id))?["verified"] as? Bool ?? false
         }
         .task(id: savedKey) { await loadSaved() }
         .dropRemoved($posts)
@@ -248,10 +246,11 @@ struct ProfileContent: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             }
-            if artistVerified {
-                Label("Reviewed artist", systemImage: "checkmark.seal.fill")
+            if !person.roleTag.isEmpty {
+                Label(person.roleTag, systemImage: "tag.fill")
                     .font(.jakarta(13, .bold)).foregroundStyle(Theme.main)
-                    .accessibilityHint("An admin reviewed this artist’s portfolio. This does not guarantee a commission outcome.")
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Theme.main.opacity(0.10), in: Capsule())
             }
             statusBubble
             if !person.bio.isEmpty {
@@ -734,10 +733,10 @@ struct EditProfileView: View {
             field("Interests") { SugarField(placeholder: "anime, watercolor, cats", text: $interests) }
             field("Websites · up to 5") { SugarField(placeholder: "One website per line", text: $website, lines: 2...5) }
 
-            field("Artist verification · required for commissions") {
+            field("Portfolio · optional") {
                 VStack(alignment: .leading, spacing: 8) {
                     SugarField(placeholder: "Portfolio and process/WIP links, one per line", text: $artistPortfolio, lines: 2...5)
-                    Text("Before opening commissions, save your links and request a portfolio review through Help & support. Include work-in-progress examples that show your process. Only admins can grant the Reviewed artist badge.")
+                    Text("Add links to your work or process. Anyone can open a commission shop.")
                         .font(.jakarta(12)).foregroundStyle(Palette.muted)
                 }
             }

@@ -1,6 +1,21 @@
 import XCTest
 
 final class CommissionEditingTests: XCTestCase {
+    func testListingRatingSwitchesBetweenGeneralAndNSFW() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--polish-ui-test", "--design-preview", "--preview-commission"]
+        app.launch()
+        let general = app.buttons["content-rating-general"]
+        let sensitive = app.buttons["content-rating-nsfw"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        sensitive.tap()
+        XCTAssertTrue(sensitive.isSelected)
+        XCTAssertFalse(general.isSelected)
+        general.tap()
+        XCTAssertTrue(general.isSelected)
+        XCTAssertFalse(sensitive.isSelected)
+    }
+
     func testDeletingSamplesAndFocusedPriceRowsKeepsEditorAlive() {
         continueAfterFailure = false
         let app = XCUIApplication()

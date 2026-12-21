@@ -116,6 +116,8 @@ jobs:
       # Distribution (App Store) certificates and any made by hand are never
       # touched: only ones named "Created via API", which only these runs make.
       - name: Remove old build certificates
+        # Preserve existing developer certificates for this release.
+        if: false
         continue-on-error: true
         run: |
           node - <<'JS'

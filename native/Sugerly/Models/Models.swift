@@ -88,6 +88,7 @@ struct UserProfile: Identifiable, Hashable {
     var bannerPattern = ""
     var bunnyPicture: String
     var bunnyItemsJSON: String
+    var roleTag: String
     var artistPortfolio: String
     var website: String
     var websites: [String]
@@ -157,6 +158,7 @@ struct UserProfile: Identifiable, Hashable {
         bannerPattern = d.str("banner_pattern")
         bunnyPicture = d.str("bunny_picture")
         bunnyItemsJSON = d.str("bunny_items")
+        roleTag = d.str("role_tag")
         artistPortfolio = d.str("artist_portfolio")
         website = d.str("website")
         websites = d.strs("websites")
@@ -439,6 +441,7 @@ enum Social {
 
 struct Artwork: Identifiable, Hashable {
     var id: String
+    var isNSFW: Bool
     var title: String
     var text: String
     var imageURL: String
@@ -457,6 +460,7 @@ struct Artwork: Identifiable, Hashable {
     var allowDownload: Bool
 
     init(_ d: Doc) {
+        isNSFW = d.bool("nsfw")
         id = d.str("id")
         title = d.str("title")
         text = d.str("description")
@@ -523,6 +527,7 @@ struct Track: Identifiable, Hashable {
 
 struct Reel: Identifiable, Hashable {
     var id: String
+    var isNSFW: Bool
     var kind: String
     var mediaURL: String
     var mediaURLs: [String]
@@ -560,6 +565,7 @@ struct Reel: Identifiable, Hashable {
     }
 
     init(_ d: Doc) {
+        isNSFW = d.bool("nsfw")
         id = d.str("id")
         kind = d.str("kind")
         mediaURL = d.str("media_url")

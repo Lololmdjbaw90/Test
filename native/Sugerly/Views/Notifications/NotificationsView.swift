@@ -393,14 +393,14 @@ struct NotificationsPage: View {
         case "/community":
             let id = value("post")
             if let post = posts.posts.first(where: { $0.id == id }) { path.append(.post(post)) }
-            else if !id.isEmpty { Task { if let doc = try? await FS.get("CommunityPost", id) { path.append(.post(Post(doc))) } } }
+            else if !id.isEmpty { Task { if let doc = try? await FS.get("CommunityPost", id) { path.append(RatedContent.posts.route(doc)) } } }
         case "/profile", "/profile/":
             let target = value("email").trimmingCharacters(in: .whitespacesAndNewlines)
             let email = target.isEmpty ? n.fromEmail : target
             if !email.isEmpty { path.append(.person(email)) }
         case "/gallery":
             let id = value("art")
-            if !id.isEmpty { Task { if let doc = try? await FS.get("Artwork", id) { path.append(.artwork(Artwork(doc))) } } }
+            if !id.isEmpty { Task { if let doc = try? await FS.get("Artwork", id) { path.append(RatedContent.artwork.route(doc)) } } }
         case "/commissions":
             let id = value("order")
             path.append(id.isEmpty ? .commissions : .commissionOrder(id))
@@ -409,7 +409,7 @@ struct NotificationsPage: View {
             path.append(ticket.isEmpty ? .support : .supportTicket(ticket))
         case "/reels":
             let id = value("r")
-            if !id.isEmpty { Task { if let doc = try? await FS.get("Reel", id) { path.append(.reel(Reel(doc))) } } }
+            if !id.isEmpty { Task { if let doc = try? await FS.get("Reel", id) { path.append(RatedContent.reels.route(doc)) } } }
         default:
             if !n.fromEmail.isEmpty { path.append(.person(n.fromEmail)) }
         }
@@ -1278,10 +1278,10 @@ final class AdminData {
     func load() async {
         loading = true
         defer { loading = false }
-        async let p = try? FS.query("CommunityPost", orderBy: "created_date", limit: 200)
-        async let a = try? FS.query("Artwork", orderBy: "created_date", limit: 200)
+        async let p = try? FS.query("CommunityPost", orderBy: "created_date", limit: 200, includeNSFW: true)
+        async let a = try? FS.query("Artwork", orderBy: "created_date", limit: 200, includeNSFW: true)
         async let t = try? FS.query("MusicReview", orderBy: "created_date", limit: 100)
-        async let r = try? FS.query("Reel", orderBy: "created_date", limit: 100)
+        async let r = try? FS.query("Reel", orderBy: "created_date", limit: 100, includeNSFW: true)
         async let c1 = try? FS.query("Comment", orderBy: "created_date", limit: 150)
         async let c2 = try? FS.query("CommunityComment", orderBy: "created_date", limit: 150)
         async let m = try? FS.query("ChannelMessage", orderBy: "created_date", limit: 150)
@@ -1295,10 +1295,10 @@ final class AdminData {
         let messages = await m ?? []
         servers = (await s ?? []).map(Server.init)
         var out: [AdminItem] = []
-        out += posts.map { AdminItem(collection: "CommunityPost", label: "Post", id: $0.str("id"), title: $0.str("title").isEmpty ? $0.str("description") : $0.str("title"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.str("image_url")) }
-        out += art.map { AdminItem(collection: "Artwork", label: "Artwork", id: $0.str("id"), title: $0.str("title"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.str("image_url")) }
+        out += posts.map { AdminItem(collection: "CommunityPost", label: "Post", id: $0.str("id"), title: $0.bool("nsfw") ? "NSFW" : $0.str("title").isEmpty ? $0.str("description") : $0.str("title"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.bool("nsfw") ? "" : $0.str("image_url")) }
+        out += art.map { AdminItem(collection: "Artwork", label: "Artwork", id: $0.str("id"), title: $0.bool("nsfw") ? "NSFW" : $0.str("title"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.bool("nsfw") ? "" : $0.str("image_url")) }
         out += tracks.map { AdminItem(collection: "MusicReview", label: "Track", id: $0.str("id"), title: $0.str("title"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.str("cover_url")) }
-        out += reels.map { AdminItem(collection: "Reel", label: "Reel", id: $0.str("id"), title: $0.str("caption"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.str("cover_url")) }
+        out += reels.map { AdminItem(collection: "Reel", label: "Reel", id: $0.str("id"), title: $0.bool("nsfw") ? "NSFW" : $0.str("caption"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.bool("nsfw") ? "" : $0.str("cover_url")) }
         out += comments1.map { AdminItem(collection: "Comment", label: "Comment", id: $0.str("id"), title: $0.str("content"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: "") }
         out += comments2.map { AdminItem(collection: "CommunityComment", label: "Comment", id: $0.str("id"), title: $0.str("content"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: "") }
         out += messages.filter { $0.str("type") != "join" }.map { AdminItem(collection: "ChannelMessage", label: "Message", id: $0.str("id"), title: $0.str("content").isEmpty ? "Image" : $0.str("content"), owner: $0.str("user_display_name"), date: $0.str("created_date"), image: $0.str("image_url")) }

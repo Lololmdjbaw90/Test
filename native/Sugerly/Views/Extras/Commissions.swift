@@ -12,16 +12,6 @@ import SafariServices
 // server (netlify/functions), which is also the only one that can mark an
 // order paid. Sugerly keeps a small fee and pays artists out.
 
-@MainActor
-enum ArtistReview {
-    static let required = "Artist verification is required before opening commissions. Add your portfolio and process links in Edit profile, then request a review through Help & support."
-    static func require(_ uid: String) async throws {
-        guard (try await FS.get("SiteConfig", "artist-" + uid))?["verified"] as? Bool == true else {
-            throw APIError(message: required)
-        }
-    }
-}
-
 struct CommissionTier: Hashable {
     var name: String
     var price: Double
@@ -33,6 +23,7 @@ struct Commission: Identifiable, Hashable {
     var id: String
     var title: String
     var description: String
+    var isNSFW: Bool
     var isOpen: Bool
     var currency: String
     var tags: [String]
@@ -53,6 +44,7 @@ struct Commission: Identifiable, Hashable {
         id = d.str("id")
         title = d.str("title")
         description = d.str("description")
+        isNSFW = d.bool("nsfw")
         isOpen = (d["is_open"] as? Bool) ?? (d.str("status") == "open")
         let c = d.str("currency").lowercased()
         currency = Money.currencies.contains(c) ? c : "usd"
@@ -246,7 +238,7 @@ struct CommissionsView: View {
     private var myListings: [Commission] { list.filter { $0.artistEmail == me } }
 
     private var shown: [Commission] {
-        var out = list.filter { c in
+        var out = list.filter { !$0.isNSFW }.filter { c in
             query.isEmpty || c.title.localizedCaseInsensitiveContains(query) || model.name(c.artistEmail, c.artistName).localizedCaseInsensitiveContains(query)
                 || c.tags.contains { $0.localizedCaseInsensitiveContains(query) }
         }
@@ -291,6 +283,11 @@ struct CommissionsView: View {
         }
         .sugarBackground()
         .navigationTitle("Commissions")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { path.append(.nsfw(.commissions)) } label: { Label("NSFW", systemImage: "eye.slash") }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -502,7 +499,7 @@ struct CommissionsView: View {
 
     private func load() async {
         defer { loading = false }
-        async let listings = try? FS.query("Commission", orderBy: "created_date", limit: 200)
+        async let listings = try? FS.query("Commission", orderBy: "created_date", limit: 200, includeNSFW: true)
         async let bought = try? FS.query("CommissionOrder", [.equals("buyer_email", me)], limit: 200)
         async let sold = try? FS.query("CommissionOrder", [.equals("artist_email", me)], limit: 300)
         let newest: (CommissionOrder, CommissionOrder) -> Bool = { $0.updated > $1.updated }
@@ -533,7 +530,9 @@ struct ListingCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 Group {
-                    if let first = c.samples.first {
+                    if c.isNSFW {
+                        NSFWCover(url: c.samples.first ?? "", title: "View listing")
+                    } else if let first = c.samples.first {
                         RemoteImage(url: first)
                     } else {
                         Theme.pastel
@@ -555,7 +554,7 @@ struct ListingCard: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(c.title).font(.jakarta(14, .heavy)).foregroundStyle(Palette.text).lineLimit(2).multilineTextAlignment(.leading)
+                Text(c.isNSFW ? "NSFW listing" : c.title).font(.jakarta(14, .heavy)).foregroundStyle(Palette.text).lineLimit(2).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     Avatar(url: model.person(c.artistEmail)?.picture ?? c.artistPicture, name: model.name(c.artistEmail, c.artistName), size: 20)
                     Text(model.name(c.artistEmail, c.artistName)).font(.jakarta(12, .semibold)).foregroundStyle(Palette.muted).lineLimit(1)
@@ -1008,7 +1007,6 @@ struct CommissionDetail: View {
                         let next = !commission.isOpen
                         Task {
                             do {
-                                if next { try await ArtistReview.require(model.me?.id ?? "") }
                                 try await FS.update("Commission", commission.id, ["is_open": next, "updated_date": FS.nowISO()])
                                 commission.isOpen = next
                                 model.showToast(next ? "Your shop is open" : "Your shop is closed", icon: "storefront.fill")
@@ -1125,7 +1123,6 @@ struct CommissionRequestSheet: View {
             if let cached = model.person(commission.artistEmail) { artist = cached }
             else { artist = try await FS.query("User", [.equals("email", commission.artistEmail)], limit: 1).first.map(UserProfile.init) }
             guard let artist else { throw APIError(message: "This artist’s profile is unavailable.") }
-            try await ArtistReview.require(artist.id)
             var urls: [String] = []
             for image in refs {
                 if let jpeg = ImageTools.jpeg(image, maxSide: 1600) {
@@ -1134,7 +1131,7 @@ struct CommissionRequestSheet: View {
             }
             let created = try await FS.create("CommissionOrder", [
                 "commission_id": commission.id, "commission_title": commission.title, "tier_name": tier.name,
-                "cover_url": commission.samples.first ?? "", "price": tier.price, "currency": commission.currency,
+                "cover_url": commission.isNSFW ? "" : (commission.samples.first ?? ""), "price": tier.price, "currency": commission.currency,
                 "brief": brief.trimmingCharacters(in: .whitespacesAndNewlines), "references": urls,
                 "buyer_email": me.email, "buyer_name": me.displayName,
                 "artist_email": commission.artistEmail, "artist_name": artist.displayName, "artist_uid": artist.id,
@@ -1848,6 +1845,7 @@ struct NewCommissionView: View {
     @State private var about = ""
     @State private var tags = ""
     @State private var currency = "usd"
+    @State private var nsfw: Bool?
     @State private var isOpen = true
     @State private var items: [PhotosPickerItem] = []
     @State private var oldSamples: [String] = []
@@ -1871,11 +1869,10 @@ struct NewCommissionView: View {
 
     var body: some View {
         ComposerScaffold(title: existing == nil ? "Open your shop" : "Edit listing", actionTitle: existing == nil ? "Publish" : "Save", busy: busy,
-                         canPost: !title.trimmingCharacters(in: .whitespaces).isEmpty && !validTiers.isEmpty,
+                         canPost: nsfw != nil && !title.trimmingCharacters(in: .whitespaces).isEmpty && !validTiers.isEmpty,
                          onClose: { dismiss() }, onPost: { Task { await publish() } }) {
             VStack(alignment: .leading, spacing: 14) {
-                Label("Artist verification is required to publish or open a shop.", systemImage: "checkmark.seal.fill")
-                    .font(.jakarta(13, .semibold)).foregroundStyle(Palette.text2)
+                ContentRatingPicker(selection: $nsfw)
                 SugarField(placeholder: "Title — e.g. Cute pet portraits", text: $title)
                 SugarField(placeholder: "Your style, what's included, how you work…", text: $about, lines: 3...8)
                 Text("SAMPLES").font(.jakarta(11, .heavy)).tracking(1.2).foregroundStyle(Palette.muted)
@@ -1998,6 +1995,7 @@ struct NewCommissionView: View {
         about = c.description
         tags = c.tags.joined(separator: ", ")
         currency = c.currency
+        nsfw = c.isNSFW
         isOpen = c.isOpen
         oldSamples = c.samples
         if !c.tiers.isEmpty {
@@ -2008,17 +2006,19 @@ struct NewCommissionView: View {
     }
 
     private func publish() async {
-        guard let me = model.me else { return }
+        guard let nsfw, let me = model.me else { return }
         if Moderation.hasLink(title + " " + about) && !me.isAdmin { error = "Links aren't allowed here."; return }
         guard await TextGuard.clear([title, about] + tiers.map { "\($0.name) \($0.info)" }, kind: .caption, model: model) else { return }
         busy = true
         defer { busy = false }
         do {
-            if existing == nil || isOpen { try await ArtistReview.require(me.id) }
+            if !nsfw && oldSamples.contains(where: SensitiveCover.isSensitive) {
+                throw APIError(message: "Choose NSFW or remove the sensitive samples.")
+            }
             var urls = oldSamples
             for image in samples {
                 if let jpeg = ImageTools.jpeg(image, maxSide: 1600) {
-                    urls.append(try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg"))
+                    urls.append(try await StorageClient.upload(jpeg, contentType: "image/jpeg", fileExtension: "jpg", markedNSFW: nsfw))
                 }
             }
             let tierDocs: [[String: Any]] = validTiers.map { t in
@@ -2029,7 +2029,7 @@ struct NewCommissionView: View {
             }
             var data: Doc = [
                 "title": title.trimmingCharacters(in: .whitespaces), "description": about.trimmingCharacters(in: .whitespacesAndNewlines),
-                "is_open": isOpen, "currency": currency,
+                "nsfw": nsfw, "is_open": isOpen, "currency": currency,
                 "tags": tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }.prefix(6).map { $0 },
                 "tiers": tierDocs, "samples": urls,
                 "artist_display_name": me.displayName, "artist_profile_picture": me.picture,
@@ -2041,11 +2041,12 @@ struct NewCommissionView: View {
             } else {
                 data["artist_email"] = me.email
                 _ = try await FS.create("Commission", data)
-                model.showToast("Your shop is open!", icon: "storefront.fill")
+                model.showToast(nsfw ? "Listing posted to NSFW" : "Your shop is open!", icon: "storefront.fill")
             }
             await onDone()
             dismiss()
         } catch {
+            TextGuard.forget(.caption, model: model)
             self.error = error.localizedDescription
         }
     }

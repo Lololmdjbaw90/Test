@@ -267,6 +267,7 @@ struct AccountView: View, Equatable {
             ListHeader(title: "EXPLORE").padding(.leading, 6)
             // (The tiles rise with the section rather than popping one by one.)
             CandyShortcutGrid(items: places) { route in go(route) }
+            NSFWShortcut { go(.nsfw(.posts)) }
         }
     }
 

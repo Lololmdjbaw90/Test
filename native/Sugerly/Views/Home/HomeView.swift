@@ -435,18 +435,18 @@ struct HomeView: View {
 
     // MARK: shortcuts to the places that aren't tabs
 
-    // Six juicy candy tiles in two rows of three: each place in its own
-    // colour, with room for its whole name. Now and then one of the icons
-    // gives a little hop.
     private var shortcuts: some View {
-        CandyShortcutGrid(items: [
-            .init(title: "Music", icon: "music.note", candy: .sky, route: .music),
-            .init(title: "Servers", icon: "bubble.left.and.bubble.right.fill", candy: .mint, route: .servers),
-            .init(title: "People", icon: "person.2.fill", candy: .grape, route: .people),
-            .init(title: "Top artists", icon: "crown.fill", candy: .lemon, route: .topArtists),
-            .init(title: "Commissions", icon: "paintbrush.pointed.fill", candy: .peach, route: .commissions),
-            .init(title: "Customize bunny", icon: "hare.fill", candy: .berry, route: .bunny),
-        ], shown: appeared) { route in path.append(route) }
+        VStack(spacing: 10) {
+            CandyShortcutGrid(items: [
+                .init(title: "Music", icon: "music.note", candy: .sky, route: .music),
+                .init(title: "Servers", icon: "bubble.left.and.bubble.right.fill", candy: .mint, route: .servers),
+                .init(title: "People", icon: "person.2.fill", candy: .grape, route: .people),
+                .init(title: "Top artists", icon: "crown.fill", candy: .lemon, route: .topArtists),
+                .init(title: "Commissions", icon: "paintbrush.pointed.fill", candy: .peach, route: .commissions),
+                .init(title: "Customize bunny", icon: "hare.fill", candy: .berry, route: .bunny),
+            ], shown: appeared) { route in path.append(route) }
+            NSFWShortcut { path.append(.nsfw(.posts)) }
+        }
     }
 
     // Until you've made your own bunny: an invite to the bunny maker.

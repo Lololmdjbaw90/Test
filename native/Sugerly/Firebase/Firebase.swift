@@ -415,7 +415,8 @@ enum FS {
         let json = try await HTTP.json(URL(string: "\(base):batchGet")!, method: "POST", body: body, auth: try await bearer())
         var out: [String: Doc] = [:]
         for row in json as? [[String: Any]] ?? [] {
-            if let found = row["found"] as? [String: Any], let doc = document(found) { out[doc.str("id")] = doc }
+            if let found = row["found"] as? [String: Any], let doc = document(found),
+               RatedContent(rawValue: collection) == nil || !doc.bool("nsfw") { out[doc.str("id")] = doc }
         }
         return out
     }
@@ -455,7 +456,32 @@ enum FS {
         return try await query(collection, [.atLeast(field, text), .before(field, text + "\u{f8ff}")], orderBy: field, descending: false, limit: limit)
     }
 
-    static func query(_ collection: String, _ filters: [Filter] = [], orderBy: String? = nil, descending: Bool = true, limit: Int? = nil) async throws -> [Doc] {
+    static func query(_ collection: String, _ filters: [Filter] = [], orderBy: String? = nil, descending: Bool = true, limit: Int? = nil, includeNSFW: Bool = false) async throws -> [Doc] {
+        let docs = try await fetchPage(collection, filters, orderBy: orderBy, descending: descending, limit: limit)
+        guard !includeNSFW, RatedContent(rawValue: collection) != nil else { return docs }
+        var visible = docs.filter { !$0.bool("nsfw") }
+        // Scroll views infer end-of-feed from a short page. Fill gaps left
+        // by covered work before reporting a short chronological page.
+        guard let limit, limit > 0, orderBy == "created_date", descending,
+              docs.count == limit, visible.count < limit else { return visible }
+        let baseFilters = filters.filter { $0.field != "created_date" || $0.op != "LESS_THAN" }
+        var cursor = docs.last?.str("created_date") ?? ""
+        // Keep a very long run of hidden posts from causing unbounded reads.
+        var remaining = 1000
+        while visible.count < limit && !cursor.isEmpty && remaining > 0 {
+            try Task.checkCancellation()
+            let count = min(remaining, max(20, limit - visible.count))
+            remaining -= count
+            let more = try await fetchPage(collection, baseFilters + [.before("created_date", cursor)],
+                                           orderBy: orderBy, descending: true, limit: count)
+            visible.append(contentsOf: more.filter { !$0.bool("nsfw") }.prefix(limit - visible.count))
+            guard more.count == count, let next = more.last?.str("created_date"), next < cursor else { break }
+            cursor = next
+        }
+        return visible
+    }
+
+    private static func fetchPage(_ collection: String, _ filters: [Filter], orderBy: String?, descending: Bool, limit: Int?) async throws -> [Doc] {
         do {
             return try await runQuery(collection, filters, orderBy: orderBy, descending: descending, limit: limit)
         } catch let error as APIError where error.code == "FAILED_PRECONDITION" {
@@ -521,9 +547,9 @@ enum StorageClient {
     // off (the app's own renders): ones that aren't allowed are refused, and
     // sensitive ones are saved as "sensitive-…" so they show blurred.
     @MainActor
-    static func upload(_ data: Data, contentType: String, fileExtension: String, screen: Bool = true) async throws -> String {
+    static func upload(_ data: Data, contentType: String, fileExtension: String, screen: Bool = true, markedNSFW: Bool? = nil) async throws -> String {
         guard let uid = AuthClient.shared.uid else { throw APIError(message: "Please log in again.") }
-        var prefix = ""
+        var uploadPrefix = ""
         if screen {
             switch await MediaGuard.check(data, contentType: contentType) {
             case .block(let reason):
@@ -533,13 +559,16 @@ enum StorageClient {
                 }
                 throw APIError(message: reason, code: "blocked")
             case .sensitive:
-                prefix = "sensitive-"
+                if markedNSFW == false {
+                    throw APIError(message: "This media was flagged as sensitive. Choose NSFW before posting.", code: "rating_required")
+                }
+                uploadPrefix = "sensitive-"
             case .allow:
                 break
             }
         }
         let token = try await AuthClient.shared.token()
-        let name = "uploads/\(uid)/\(prefix)\(Int(Date().timeIntervalSince1970 * 1000))-ios.\(fileExtension)"
+        let name = "uploads/\(uid)/\(uploadPrefix)\(Int(Date().timeIntervalSince1970 * 1000))-ios.\(fileExtension)"
         var comps = URLComponents(string: "https://firebasestorage.googleapis.com/v0/b/\(FirebaseConfig.storageBucket)/o")!
         comps.queryItems = [URLQueryItem(name: "uploadType", value: "media"), URLQueryItem(name: "name", value: name)]
         var request = URLRequest(url: comps.url!)

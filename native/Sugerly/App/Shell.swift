@@ -13,6 +13,7 @@ enum Route: Hashable {
     case servers
     case people
     case commissions
+    case nsfw(RatedContent, String? = nil)
     case commissionOrder(String)
     case topArtists
     case updates
@@ -94,6 +95,7 @@ struct RouteView: View {
         case .servers: ServersHome(path: $path)
         case .people: PeopleView(path: $path)
         case .commissions: CommissionsView(path: $path)
+        case .nsfw(let kind, let target): NSFWSection(path: $path, category: kind, target: target)
         case .commissionOrder(let id): CommissionOrderView(orderId: id, path: $path)
         case .topArtists: TopArtistsView(path: $path)
         case .updates: UpdatesView()
@@ -742,17 +744,17 @@ extension MainShell {
         case "reels", "reel":
             await switching(.reels)
             if target.isEmpty { nav.reels = [] }
-            else if let doc = try? await FS.get("Reel", target) { nav.reels = [.reel(Reel(doc))] }
+            else if let doc = try? await FS.get("Reel", target) { nav.reels = [RatedContent.reels.route(doc)] }
             else { model.showToast("This reel is no longer available.", error: true) }
         case "gallery", "artwork":
             await switching(.gallery)
             if target.isEmpty { nav.gallery = [] }
-            else if let doc = try? await FS.get("Artwork", target) { nav.gallery = [.artwork(Artwork(doc))] }
+            else if let doc = try? await FS.get("Artwork", target) { nav.gallery = [RatedContent.artwork.route(doc)] }
             else { model.showToast("This artwork is no longer available.", error: true) }
         case "community", "post":
             await switching(.community)
             if target.isEmpty { nav.community = [] }
-            else if let doc = try? await FS.get("CommunityPost", target) { nav.community = [.post(Post(doc))] }
+            else if let doc = try? await FS.get("CommunityPost", target) { nav.community = [RatedContent.posts.route(doc)] }
             else { model.showToast("This post is no longer available.", error: true) }
         case "tag":
             if let tag = Hashtags.normalize(target) { nav.push(.hashtag(tag)) }

@@ -134,7 +134,7 @@ struct GalleryView: View {
         }
         .dropRemoved($artworks)
         .onReceive(NotificationCenter.default.publisher(for: ArtworkEvents.changed)) { note in
-            guard let artwork = note.object as? Artwork else { return }
+            guard let artwork = note.object as? Artwork, !artwork.isNSFW else { return }
             if let index = artworks.firstIndex(where: { $0.id == artwork.id }) { artworks[index] = artwork }
             else { artworks.insert(artwork, at: 0) }
         }
@@ -760,6 +760,7 @@ struct NewArtworkView: View {
     @State private var allowDownload = true
     @State private var item: PhotosPickerItem?
     @State private var image: UIImage?
+    @State private var nsfw: Bool?
     @State private var busy = false
     @State private var status: String?
     @State private var error: String?
@@ -767,10 +768,11 @@ struct NewArtworkView: View {
     private var named: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        ComposerScaffold(title: "New fan art", actionTitle: "Share", busy: busy, canPost: image != nil && named,
-                         hint: image == nil ? "Add your drawing first" : "Give your drawing a title",
+        ComposerScaffold(title: "New fan art", actionTitle: "Share", busy: busy, canPost: nsfw != nil && image != nil && named,
+                         hint: nsfw == nil ? "Choose General or NSFW" : image == nil ? "Add your drawing first" : "Give your drawing a title",
                          status: status, error: error,
                          onClose: { dismiss() }, onPost: { Task { await share() } }) {
+            ContentRatingPicker(selection: $nsfw)
             PhotoPickerCard(item: $item, image: $image)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Title").font(.jakarta(13, .bold)).foregroundStyle(Palette.text2)
@@ -811,7 +813,7 @@ struct NewArtworkView: View {
     }
 
     private func share() async {
-        guard let me = model.me, let image else { return }
+        guard let nsfw, let me = model.me, let image else { return }
         error = nil
         guard await TextGuard.clear([title, text], kind: .caption, model: model) else { return }
         busy = true
@@ -825,22 +827,22 @@ struct NewArtworkView: View {
         }
         do {
             status = "Uploading…"
-            let url = try await StorageClient.upload(data, contentType: "image/jpeg", fileExtension: "jpg")
+            let url = try await StorageClient.upload(data, contentType: "image/jpeg", fileExtension: "jpg", markedNSFW: nsfw)
             status = "Hanging it on the wall…"
             let now = FS.nowISO()
             let doc: Doc = [
                 "title": title.trimmingCharacters(in: .whitespacesAndNewlines), "description": text.trimmingCharacters(in: .whitespacesAndNewlines),
-                "image_url": url, "medium": medium, "tags": Hashtags.tags(title, text),
+                "nsfw": nsfw, "image_url": url, "medium": medium, "tags": Hashtags.tags(title, text),
                 "year": "\(Calendar.current.component(.year, from: Date()))", "is_featured": false,
                 "user_email": me.email, "user_display_name": me.displayName, "user_profile_picture": me.picture,
                 "likes": [String](), "created_by": me.email, "created_date": now, "updated_date": now,
                 "allow_download": allowDownload,
             ]
             let created = try await FS.create("Artwork", doc)
-            ArtworkEvents.publish(Artwork(created))
+            if !nsfw { ArtworkEvents.publish(Artwork(created)) }
             try? await model.addToMe(["xp": 25, "coins": 5])
             dismiss()
-            model.showToast("Added to the fan art wall · +25 XP", icon: "paintpalette.fill")
+            model.showToast(nsfw ? "Posted to NSFW" : "Added to the fan art wall · +25 XP", icon: "paintpalette.fill")
         } catch {
             TextGuard.forget(.caption, model: model)
             self.error = PostProblem.message(error)

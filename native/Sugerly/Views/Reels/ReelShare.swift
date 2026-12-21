@@ -19,7 +19,7 @@ enum ReelLinks {
             "caption": String(reel.caption.prefix(120)), "by": reel.authorName,
         ]
         let content = [note.trimmingCharacters(in: .whitespacesAndNewlines), "\u{1F3AC} \(reel.authorName)'s reel: \(link)"].filter { !$0.isEmpty }.joined(separator: "\n")
-        try await deliver(content, extra: ["shared_reel": shared], to: targets, me: me)
+        try await deliver(content, extra: reel.isNSFW ? [:] : ["shared_reel": shared], to: targets, me: me)
     }
 
     // Sends a community post into chats as a link message.

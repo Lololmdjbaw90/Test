@@ -1435,6 +1435,7 @@ struct NewPostView: View {
     @State private var image: UIImage?
     @State private var gif = ""
     @State private var gifs = false
+    @State private var nsfw: Bool?
     @State private var posting = false
     @State private var status: String?
     @State private var error: String?
@@ -1447,9 +1448,10 @@ struct NewPostView: View {
     }
 
     var body: some View {
-        ComposerScaffold(title: "New post", actionTitle: "Post", busy: posting, canPost: image != nil || !gif.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                         hint: "Write something or add a picture first", status: status, error: error,
+        ComposerScaffold(title: "New post", actionTitle: "Post", busy: posting, canPost: nsfw != nil && (image != nil || !gif.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                         hint: nsfw == nil ? "Choose General or NSFW" : "Write something or add a picture first", status: status, error: error,
                          onClose: { if hasContent { askDraft = true } else { dismiss() } }, onPost: { Task { await post() } }) {
+            ContentRatingPicker(selection: $nsfw)
             if !drafts.isEmpty && draftId == nil && !hasContent {
                 DraftStrip(title: "Drafts", items: drafts, thumb: { d in d.hasImage ? Drafts.image("posts", d.id, "image.jpg") : nil },
                            label: { d in d.title.isEmpty ? (d.text.isEmpty ? "Draft" : d.text) : d.title },
@@ -1498,6 +1500,7 @@ struct NewPostView: View {
     }
 
     private func openDraft(_ d: Drafts.Post) {
+        nsfw = nil
         withMotion(Motion.standard) {
             draftId = d.id
             title = d.title
@@ -1508,7 +1511,7 @@ struct NewPostView: View {
     }
 
     private func post() async {
-        guard let me = model.me else { return }
+        guard let nsfw, let me = model.me else { return }
         error = nil
         guard await TextGuard.clear([title, text], kind: .post, model: model) else { return }
         posting = true
@@ -1522,13 +1525,13 @@ struct NewPostView: View {
                     throw APIError(message: "Couldn't read that picture. Try another one.")
                 }
                 status = "Uploading…"
-                imageURL = try await StorageClient.upload(data, contentType: "image/jpeg", fileExtension: "jpg")
+                imageURL = try await StorageClient.upload(data, contentType: "image/jpeg", fileExtension: "jpg", markedNSFW: nsfw)
             }
             status = "Posting…"
             let now = FS.nowISO()
             let data: Doc = [
                 "title": title.trimmingCharacters(in: .whitespaces), "description": text.trimmingCharacters(in: .whitespacesAndNewlines),
-                "image_url": imageURL, "tags": Hashtags.tags(title, text), "user_email": me.email, "user_display_name": me.displayName,
+                "nsfw": nsfw, "image_url": imageURL, "tags": Hashtags.tags(title, text), "user_email": me.email, "user_display_name": me.displayName,
                 "user_profile_picture": me.picture, "likes": [String](), "created_by": me.email,
                 "created_date": now, "updated_date": now,
             ]
@@ -1537,7 +1540,7 @@ struct NewPostView: View {
             try? await model.addToMe(["xp": 20, "coins": 5])
             await onPosted()
             dismiss()
-            model.showToast("Posted! +20 XP · +5 coins", icon: "sparkles")
+            model.showToast(nsfw ? "Posted to NSFW" : "Posted! +20 XP · +5 coins", icon: "sparkles")
         } catch {
             TextGuard.forget(.post, model: model)
             self.error = PostProblem.message(error)

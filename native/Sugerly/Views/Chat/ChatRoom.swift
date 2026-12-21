@@ -1071,7 +1071,7 @@ struct SharedReelCard: View {
     var body: some View {
         Group {
             if let loaded {
-                NavigationLink(value: Route.reel(loaded)) { card }.buttonStyle(SoftPressStyle())
+                NavigationLink(value: loaded.isNSFW ? Route.nsfw(.reels, loaded.id) : Route.reel(loaded)) { card }.buttonStyle(SoftPressStyle())
             } else {
                 card
             }

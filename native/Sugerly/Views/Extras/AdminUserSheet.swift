@@ -5,9 +5,7 @@ struct AdminUserSheet: View {
     let email: String
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var artistVerified = false
-    @State private var verificationLoaded = false
-    @State private var confirmArtist = false
+    @State private var tag = ""
     @State private var amount = "100"
     @State private var reason = ""
     @State private var banDays = 7
@@ -16,11 +14,9 @@ struct AdminUserSheet: View {
     @State private var confirmDelete = false
 
     private var user: UserProfile? { model.person(email) }
-    private var isOwner: Bool { FirebaseConfig.siteOwners.contains(model.me?.email ?? "") }
-    // Owners can manage anyone but other owners; admins can manage regular people.
     private var canManage: Bool {
-        guard let user, user.email != model.me?.email, !FirebaseConfig.siteOwners.contains(user.email) else { return false }
-        return isOwner || user.role != "admin"
+        guard let user, let me = model.me, me.isAdmin, user.email != me.email else { return false }
+        return user.siteRole.rank < me.siteRole.rank
     }
     private let banOptions: [(String, Int)] = [("1 day", 1), ("7 days", 7), ("30 days", 30), ("Forever", 0)]
 
@@ -34,7 +30,7 @@ struct AdminUserSheet: View {
                             Label(user.email == model.me?.email ? "You can't change your own account here." : "Only the site owner can manage admins.", systemImage: "lock.fill")
                                 .font(.jakarta(13, .semibold)).foregroundStyle(Palette.muted)
                         }
-                        artistReview(user).disabled(!canManage || busy || !verificationLoaded)
+                        roleTag(user).disabled(!canManage || busy)
                         coins(user).disabled(!canManage || busy).opacity(canManage ? 1 : 0.5)
                         nitro(user).disabled(!canManage || busy).opacity(canManage ? 1 : 0.5)
                         ban(user).disabled(!canManage || busy).opacity(canManage ? 1 : 0.5)
@@ -44,18 +40,7 @@ struct AdminUserSheet: View {
                 }
             }
             .background(Palette.bg)
-            .task {
-                guard let user else { return }
-                do {
-                    artistVerified = (try await FS.get("SiteConfig", "artist-" + user.id))?["verified"] as? Bool ?? false
-                    verificationLoaded = true
-                } catch { model.showToast("Couldn’t load artist verification", error: true) }
-            }
-            .confirmationDialog(artistVerified ? "Remove artist badge?" : "Approve this artist?", isPresented: $confirmArtist, titleVisibility: .visible) {
-                Button(artistVerified ? "Remove badge" : "Approve reviewed artist") { Task { await setArtist() } }
-            } message: {
-                Text("Review their portfolio and process evidence first. The badge represents your review, not a payment or identity guarantee.")
-            }
+            .task(id: user?.id) { tag = user?.roleTag ?? "" }
             .navigationTitle("Manage")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -78,37 +63,22 @@ struct AdminUserSheet: View {
         }
     }
 
-    private func artistReview(_ user: UserProfile) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Artist verification", systemImage: "checkmark.seal.fill").font(.jakarta(16, .bold))
-            Text(artistVerified ? "Reviewed artist" : "Not verified").foregroundStyle(Palette.muted)
-            if user.artistPortfolio.isEmpty {
-                Text("No portfolio evidence supplied.").font(.jakarta(13))
-            } else {
-                Text(user.artistPortfolio).font(.jakarta(13)).textSelection(.enabled)
-                ForEach(user.artistPortfolio.split(whereSeparator: \.isNewline).compactMap { ProfileLinks.url(String($0)) }, id: \.absoluteString) { url in
-                    Link(url.host ?? "Portfolio", destination: url)
+    private func roleTag(_ user: UserProfile) -> some View {
+        let value = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        return box("Profile role tag", icon: "tag.fill") {
+            SugarField(placeholder: "e.g. Featured artist", text: $tag)
+            Text("Up to 24 characters. This label gives no permissions. Clear the field to remove it.")
+                .font(.jakarta(13)).foregroundStyle(Palette.muted)
+            Button(value.isEmpty ? "Remove tag" : "Save tag") {
+                guard canManage else { return }
+                Task {
+                    await apply(user, ["role_tag": value], log: "role_tag", detail: user.email + " → " + value,
+                                toast: value.isEmpty ? "Tag removed" : "Tag saved", notify: nil)
                 }
             }
-            Button(artistVerified ? "Remove artist badge" : "Review and approve artist") { confirmArtist = true }
-                .buttonStyle(OutlineButtonStyle(fullWidth: true))
-                .disabled(!artistVerified && user.artistPortfolio.isEmpty)
-        }.sugarCard(radius: 22, padding: 14)
-    }
-
-    private func setArtist() async {
-        guard let user, canManage, model.me?.isAdmin == true else { return }
-        busy = true
-        defer { busy = false }
-        let id = "artist-" + user.id
-        do {
-            if artistVerified { try await FS.delete("SiteConfig", id) }
-            else {
-                _ = try await FS.create("SiteConfig", ["verified": true, "reviewed_date": FS.nowISO()], id: id)
-            }
-            artistVerified.toggle()
-            model.showToast("Artist badge updated", icon: "checkmark.seal.fill")
-        } catch { model.showToast(error.localizedDescription, error: true) }
+            .buttonStyle(OutlineButtonStyle(fullWidth: true))
+            .disabled(value == user.roleTag || value.unicodeScalars.count > 24)
+        }
     }
 
     private func header(_ u: UserProfile) -> some View {
@@ -289,7 +259,14 @@ struct AdminUserSheet: View {
             if let notify, let me = model.me {
                 Notify.send(to: u.email, from: me, type: "admin", message: notify, link: "/Profile?email=\(u.email)")
             }
-            await model.loadPeople()
+            if let value = fields["role_tag"] as? String {
+                var updated = u
+                updated.roleTag = value
+                model.people[u.email] = updated
+                tag = value
+            } else {
+                await model.loadPeople()
+            }
             model.showToast(toast, icon: "checkmark.seal.fill")
         } catch {
             model.showToast("Couldn't save — \(error.localizedDescription)", error: true)

@@ -390,7 +390,7 @@ final class AppModel {
             "created_date": u.joined, "saved_artworks": u.savedArtworks, "saved_reels": u.savedReels,
             "nitro_active": u.nitroActive, "nitro_until": u.nitroUntil, "name_style": u.nameStyle, "banner_color": u.bannerColor,
             "interests": u.interests, "pronouns": u.pronouns, "custom_status": u.status, "profile_color": u.profileColor,
-            "bunny_picture": u.bunnyPicture, "bunny_items": u.bunnyItemsJSON, "artist_portfolio": u.artistPortfolio,
+            "bunny_picture": u.bunnyPicture, "bunny_items": u.bunnyItemsJSON, "artist_portfolio": u.artistPortfolio, "role_tag": u.roleTag,
             "profile_effect": u.profileEffect, "website": u.website, "websites": u.websites, "stickers": u.stickers, "my_gifs": u.myGifs,
             "accepted_chats": u.acceptedChats, "ignored": u.ignored, "presence": u.presence, "custom_status_until": u.statusUntil,
             "banned": u.banned, "ban_reason": u.banReason, "banned_until": u.bannedUntil,
@@ -523,7 +523,7 @@ final class AppModel {
         try await auth.signIn(email: email, password: password)
 
         func rows(_ collection: String, _ filters: [FS.Filter]) async -> [Doc] {
-            (try? await FS.query(collection, filters, limit: 5000)) ?? []
+            (try? await FS.query(collection, filters, limit: 5000, includeNSFW: true)) ?? []
         }
         func wipe(_ collection: String, _ docs: [Doc]) async {
             let ids = docs.map { $0.str("id") }.filter { !$0.isEmpty }
