@@ -33,6 +33,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
+      # This compatibility rollout only changes Firestore. Pin its baseline
+      # to avoid overwriting manual fixes made since the last deployment.
+      FIRESTORE_BASELINE: ${{ github.ref_name == 'codex/open-commissions-content-labels' && '8f995184b9319c094614d188972469f9839fac94aa857cbf724fc2dc08399bc7' || '' }}
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       FIREBASE_CLIENT_EMAIL: ${{ secrets.FIREBASE_CLIENT_EMAIL }}
       FIREBASE_PRIVATE_KEY: ${{ secrets.FIREBASE_PRIVATE_KEY }}
@@ -55,7 +58,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Check artist verification rules and creator purchases
+      - name: Check legacy clients, covered previews, roles and creator purchases
         run: |
           node --test scripts/bunny-purchase.test.mjs
           mkdir -p "$RUNNER_TEMP/artist-rules"
@@ -76,7 +79,7 @@ jobs:
       # This needs more permissions than the rules, so it may be skipped.
       - name: Publish Firestore indexes
         if: env.FIREBASE_SERVICE_ACCOUNT != '' || env.FIREBASE_PRIVATE_KEY != ''
-        continue-on-error: true
+        continue-on-error: ${{ env.FIRESTORE_BASELINE == '' }}
         run: |
           node scripts/firebase-key.mjs > "$RUNNER_TEMP/key.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
@@ -87,6 +90,6 @@ jobs:
       # With the rules live, move old likes into the Like table and rank
       # reels right away (the hourly job keeps it going; see rank.yml).
       - name: Move likes and rank
-        if: env.FIREBASE_SERVICE_ACCOUNT != '' || env.FIREBASE_PRIVATE_KEY != ''
+        if: env.FIRESTORE_BASELINE == '' && (env.FIREBASE_SERVICE_ACCOUNT != '' || env.FIREBASE_PRIVATE_KEY != '')
         continue-on-error: true
         run: node scripts/rank.mjs

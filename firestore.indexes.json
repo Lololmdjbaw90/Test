@@ -1,6 +1,62 @@
 {
   "indexes": [
     {
+      "collectionGroup": "Commission",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "nsfw",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_date",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "Artwork",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "nsfw",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_date",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "CommunityPost",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "nsfw",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_date",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "Reel",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "nsfw",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_date",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "ChannelMessage",
       "queryScope": "COLLECTION",
       "fields": [

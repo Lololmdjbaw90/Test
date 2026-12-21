@@ -107,19 +107,25 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    function validTag() {
+      let tag = request.resource.data.get('role_tag', '');
+      return tag is string && tag.size() <= 24 && !tag.matches('.*[[:cntrl:]].*');
+    }
+
     match /User/{uid} {
       allow read: if signedIn();
       allow create: if isSelf(uid)
+        && !request.resource.data.keys().hasAny(['role_tag'])
         && request.resource.data.email == ownEmail()
         && (request.resource.data.role == 'user' || isSiteOwner());
       // Owners can change anything. Co-owners and admins edit people below
       // them and give them a role below their own.
-      allow update: if isSiteOwner()
+      allow update: if (!touches(['role_tag']) || validTag()) && (isSiteOwner()
         || (isAdmin() && rankOf(resource.data) < myRank()
             && request.resource.data.email == resource.data.email
             && request.resource.data.get('role', 'user') in ['user', 'moderator', 'admin', 'co_owner']
             && roleRank(request.resource.data.get('role', 'user')) < myRank())
-        || (isSelf(uid)
+        || (isSelf(uid) && !touches(['role_tag'])
             && request.resource.data.email == resource.data.email
             && request.resource.data.role == resource.data.role
             // Only admins can ban or lift a ban.
@@ -128,7 +134,7 @@ service cloud.firestore {
             && request.resource.data.get('ban_reason', '') == resource.data.get('ban_reason', '')
             // Strikes and mutes only go up (admins can lift them).
             && request.resource.data.get('muted_until_ms', 0) >= resource.data.get('muted_until_ms', 0)
-            && request.resource.data.get('mod_strikes', 0) >= resource.data.get('mod_strikes', 0));
+            && request.resource.data.get('mod_strikes', 0) >= resource.data.get('mod_strikes', 0)));
       // Admins, or the person themselves when they delete their account.
       allow delete: if isSiteOwner() || isSelf(uid) || (isAdmin() && !(resource.data.email in siteOwners()));
     }
@@ -142,17 +148,41 @@ service cloud.firestore {
       allow read, write, delete: if isAdmin();
     }
 
+    // Older clients read the top-level preview fields even on marked work.
+    // Keep this list in sync with RatedContent and src/lib/contentRating.js.
+    function coveredPreview(d) {
+      return d.get('covered_content', null) is map
+        && d.get('title', '') in ['', 'Sensitive content']
+        && d.get('caption', '') in ['', 'Sensitive content']
+        && d.get('description', '') == ''
+        && d.get('image_url', '') == '' && d.get('cover_url', '') == ''
+        && d.get('media_url', '') == '' && d.get('music_url', '') == ''
+        && d.get('music_title', '') == '' && d.get('music_artist', '') == ''
+        && d.get('media_urls', []) == [] && d.get('samples', []) == []
+        && d.get('tags', []) == [] && d.get('tiers', []) == [];
+    }
+    // During migration, only pre-label clients should omit the field.
+    // Such creates are treated as General. New composers require a choice.
+    function rated() {
+      let d = request.resource.data;
+      let label = d.get('nsfw', false);
+      return label is bool && (label ? coveredPreview(d) : d.get('covered_content', null) == null);
+    }
+    function validRatingEdit() {
+      return (!('nsfw' in resource.data) || 'nsfw' in request.resource.data) && rated();
+    }
+
     match /Artwork/{id} {
       allow read: if signedIn();
-      allow create: if ownsIncomingData() && freshCounters() && !mutedNow();
-      allow update: if isAdmin() || ownerEdit() || likeWrite('Artwork', id);
+      allow create: if rated() && ownsIncomingData() && freshCounters() && !mutedNow();
+      allow update: if ((isAdmin() || ownerEdit()) && validRatingEdit()) || likeWrite('Artwork', id);
       allow delete: if isModerator() || ownsResource();
     }
 
     match /CommunityPost/{id} {
       allow read: if signedIn();
-      allow create: if ownsIncomingData() && freshCounters() && !mutedNow();
-      allow update: if isAdmin() || ownerEdit() || likeWrite('CommunityPost', id);
+      allow create: if rated() && ownsIncomingData() && freshCounters() && !mutedNow();
+      allow update: if ((isAdmin() || ownerEdit()) && validRatingEdit()) || likeWrite('CommunityPost', id);
       allow delete: if isModerator() || ownsResource();
     }
 
@@ -169,8 +199,8 @@ service cloud.firestore {
     // view counter by exactly one; authors and admins edit or delete.
     match /Reel/{id} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.user_email == ownEmail() && freshCounters() && !mutedNow();
-      allow update: if isAdmin() || ownerEdit() || likeWrite('Reel', id)
+      allow create: if rated() && signedIn() && request.resource.data.user_email == ownEmail() && freshCounters() && !mutedNow();
+      allow update: if ((isAdmin() || ownerEdit()) && validRatingEdit()) || likeWrite('Reel', id)
         || (signedIn() && onlyChanged(['views', 'updated_date', 'updated_at']) && request.resource.data.views == resource.data.get('views', 0) + 1);
       allow delete: if isModerator() || ownsResource();
     }
@@ -216,21 +246,14 @@ service cloud.firestore {
       allow update, delete: if isAdmin() || ownsResource();
     }
 
-    // Artist approval is held in admin-only SiteConfig documents, never on
-    // the editable profile. Existing orders remain accessible after revocation.
-    function reviewedArtist(uid) {
-      let badgeId = 'artist-' + uid;
-      let badge = /databases/$(database)/documents/SiteConfig/$(badgeId);
-      return exists(badge) && get(badge).data.get('verified', false) == true;
-    }
     function commissionOpen(data) {
       return data.get('is_open', data.get('status', '') == 'open') == true;
     }
-    function verifiedOrderArtist() {
+    function validOrderArtist() {
       let uid = request.resource.data.get('artist_uid', '');
       let user = /databases/$(database)/documents/User/$(uid);
       let listing = /databases/$(database)/documents/Commission/$(request.resource.data.commission_id);
-      return uid != '' && exists(user) && reviewedArtist(uid)
+      return uid != '' && exists(user)
         && get(user).data.email == request.resource.data.artist_email
         && exists(listing) && commissionOpen(get(listing).data)
         && get(listing).data.artist_email == request.resource.data.artist_email;
@@ -239,14 +262,14 @@ service cloud.firestore {
     match /Commission/{id} {
       allow read: if signedIn();
       // Ratings and sales are counted by the payment server only.
-      allow create: if signedIn() && !mutedNow() && reviewedArtist(request.auth.uid)
+      allow create: if signedIn() && !mutedNow() && rated()
         && request.resource.data.artist_email == ownEmail()
         && !request.resource.data.keys().hasAny(['rating_sum', 'rating_count', 'orders_completed']);
-      allow update: if isAdmin() || (ownsResource()
+      allow update: if validRatingEdit() && (isAdmin() || (signedIn()
+        && resource.data.artist_email == ownEmail()
         && request.resource.data.artist_email == resource.data.artist_email
-        && (!commissionOpen(request.resource.data) || reviewedArtist(request.auth.uid))
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating_sum', 'rating_count', 'orders_completed']));
-      allow delete: if isAdmin() || ownsResource();
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating_sum', 'rating_count', 'orders_completed'])));
+      allow delete: if isAdmin() || (signedIn() && resource.data.artist_email == ownEmail());
     }
 
     // A commission order between a buyer and an artist. Money fields (paid,
@@ -264,7 +287,7 @@ service cloud.firestore {
 
     match /CommissionOrder/{id} {
       allow read: if isAdmin() || orderBuyer() || orderArtist();
-      allow create: if signedIn() && !mutedNow() && verifiedOrderArtist()
+      allow create: if signedIn() && !mutedNow() && validOrderArtist()
         && request.resource.data.buyer_email == ownEmail()
         && request.resource.data.artist_email is string
         && request.resource.data.artist_email != ownEmail()

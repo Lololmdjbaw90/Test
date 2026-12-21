@@ -6,6 +6,7 @@
 // Run by .github/workflows/firebase-rules.yml; locally:
 //   FIREBASE_SERVICE_ACCOUNT="$(cat key.json)" node scripts/deploy-rules.mjs
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { cert, initializeApp } from "firebase-admin/app";
 import { getSecurityRules } from "firebase-admin/security-rules";
 import { readKey } from "./firebase-key.mjs";
@@ -26,8 +27,23 @@ const bucket = env.VITE_FIREBASE_STORAGE_BUCKET || `${projectId}.appspot.com`;
 initializeApp({ credential: cert(key), projectId, storageBucket: bucket });
 const rules = getSecurityRules();
 
-const firestore = await rules.releaseFirestoreRulesetFromSource(readFileSync("firestore.rules", "utf8"));
+const source = readFileSync("firestore.rules", "utf8");
+const baseline = process.env.FIRESTORE_BASELINE;
+if (baseline) {
+  const digest = text => createHash("sha256").update(text.trim().replace(/\r\n/g, "\n")).digest("hex");
+  const live = await rules.getFirestoreRuleset();
+  if (live.source.length !== 1 || ![baseline, digest(source)].includes(digest(live.source[0].content))) {
+    throw new Error("Live Firestore rules have changed. Reconcile the current version before publishing.");
+  }
+}
+const firestore = await rules.releaseFirestoreRulesetFromSource(source);
 console.log(`✓ Firestore rules published to ${projectId} (${firestore.name})`);
+if (baseline) {
+  const active = await rules.getFirestoreRuleset();
+  if (active.name !== firestore.name) throw new Error("Firestore release could not be verified.");
+  console.log("Verified Firestore-only release. Storage rules unchanged.");
+  process.exit(0);
+}
 
 try {
   const storage = await rules.releaseStorageRulesetFromSource(readFileSync("storage.rules", "utf8"), bucket);
